@@ -65,6 +65,7 @@ class LibraryScreen(private val a: MainActivity) : Screen() {
                     put(progressBar(b.pct), MATCH, a.dp(5), 0f, 0, 10, 0, 6)
                     val page = if (b.total > 0) "  •  p. ${Math.max(1, Math.round(b.pct * (b.total - 1)).toInt() + 1)}/${b.total}" else ""
                     put(a.text("${Math.round(b.pct * 100)}%  •  ${fmtTime(b.time)}$page", 12f, Th.sub))
+                    if (!Store.bookFile(b).exists()) put(a.text(L("File missing: open to remove", "Fichier introuvable : ouvrez pour retirer"), 12f, Th.danger), MATCH, WRAP, 0f, 0, 4, 0, 0)
                 }, 0, WRAP, 1f)
                 isClickable = true
                 setOnClickListener { a.push(ReaderScreen(a, b.id)) }
@@ -111,7 +112,7 @@ class LibraryScreen(private val a: MainActivity) : Screen() {
         val total = Store.books.sumOf { it.time }
         stats.put(a.hbox {
             background = a.rounded(Th.card, 20f, Th.line); setPadding(a.dp(16), a.dp(14), a.dp(16), a.dp(14))
-            put(a.vbox { put(a.text(L("Reading time", "Temps de lecture"), 12f, Th.sub)); put(a.text(fmtTime(total), 22f, Th.ink, true), MATCH, WRAP, 0f, 0, 4, 0, 0) }, 0, WRAP, 1f)
+            put(a.vbox { put(a.text(L("Reading time", "Temps de lecture"), 12f, Th.sub)); put(a.text(fmtTime(Math.max(total, Math.max(0L, Store.readTotal))), 22f, Th.ink, true), MATCH, WRAP, 0f, 0, 4, 0, 0) }, 0, WRAP, 1f)
             put(a.vbox { put(a.text(L("Books", "Livres"), 12f, Th.sub)); put(a.text("${Store.books.size}/${Library.MAX_BOOKS}", 22f, Th.ink, true), MATCH, WRAP, 0f, 0, 4, 0, 0) }, 0, WRAP, 1f)
         })
         empty.text = if (Store.books.isEmpty()) L("Your library is empty.\nTap + to add a PDF, EPUB, MOBI, CBZ comic, DOCX or text file.", "Votre bibliothèque est vide.\nAppuyez sur + pour ajouter un PDF, EPUB, MOBI, DOCX ou fichier texte.") else ""
@@ -180,7 +181,7 @@ class LibraryScreen(private val a: MainActivity) : Screen() {
     override fun view(): View = root
     override fun onShow() {
         Store.listen(onData); refresh()
-        if (Store.purged > 0) { a.toast(L("${Store.purged} book(s) were missing from storage and removed.", "${Store.purged} livre(s) introuvable(s) ont été retirés.")); Store.purged = 0; Store.saveLib() }
+        if (Store.purged > 0) { a.toast(L("${Store.purged} book(s) were found on this phone and put back in your library.", "${Store.purged} livre(s) retrouvé(s) sur ce téléphone et remis dans votre bibliothèque.")); Store.purged = 0; Store.saveLib() }
     }
     override fun onHide() { Store.unlisten(onData) }
 }

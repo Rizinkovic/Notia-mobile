@@ -20,7 +20,7 @@ android {
         minSdk = 24
         targetSdk = 34
         versionCode = 100 + (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1)
-        versionName = "1.1.2"
+        versionName = "1.2.0"
         resourceConfigurations += listOf("en", "fr")
     }
 
@@ -67,4 +67,8 @@ dependencies {
     implementation("com.google.android.gms:play-services-mlkit-document-scanner:16.0.0-beta1")
     // PDF text layer (selection, copy, highlights). PdfRenderer only draws pixels and cannot expose the text.
     implementation("com.tom-roush:pdfbox-android:2.0.27.0")
+    // Text recognition (OCR) through Google Play services: no account, no key; the model is downloaded by Play services.
+    implementation("com.google.android.gms:play-services-mlkit-text-recognition:19.0.1")
+    // QR code drawing for phone-to-phone transfer (pure Java, a few hundred KB).
+    implementation("com.google.zxing:core:3.5.3")
 }

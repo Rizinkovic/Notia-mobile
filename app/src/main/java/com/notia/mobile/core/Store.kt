@@ -41,12 +41,15 @@ object Store {
     var lang = "en"
     var dark = true
     var purged = 0
+    /** Lifetime reading seconds. Kept apart from the books, so removing a book never lowers the total. */
+    var readTotal = -1L
     // ---- user preferences (saved in state.json) ----
     var remInactive = true       // "come back" nudges after days away
     var remBooks = true          // evening "finish your book" reminder
     var textZoom = 1.0f          // ebook reader text size factor (pinch or +/- buttons), 1.0 = default
     var toolsAll = false         // editor toolbar: false = basics only, true = every tool
     var notifAsked = false       // the first-launch notification prompt was shown
+    var aiModel = ""             // Gemini model the user picked (empty = automatic)
     var lastOpen = 0L            // when the app was last used (drives the "come back" nudges)
     @Volatile var loaded = false
     private val listeners = ArrayList<() -> Unit>()
@@ -65,8 +68,10 @@ object Store {
         dir = ctx.applicationContext.filesDir
         File(dir, "notes").mkdirs(); File(dir, "covers").mkdirs()
         lang = if (Locale.getDefault().language == "fr") "fr" else "en"
-        val state = File(dir, "state.json")
-        if (state.exists()) readAll() else {
+        val fresh = !File(dir, "state.json").exists() && !File(dir, "library.json").exists() && !File(dir, "tasks.json").exists() &&
+            File(dir, "notes").list().isNullOrEmpty()
+        // A missing state.json alone is NOT a fresh install: treating it as one used to overwrite the library and tasks with empty files.
+        if (!fresh) readAll() else {
             try { migrate(ctx) } catch (e: Exception) { /* nothing to migrate */ }
             if (cats.isEmpty()) { cats.add(Cat(newId(), if (lang == "fr") "Personnel" else "Personal", CAT_COLORS[0])); cats.add(Cat(newId(), if (lang == "fr") "Travail" else "Work", CAT_COLORS[2])) }
             dirty.addAll(listOf("state", "tasks", "lib")); notes.forEach { dirty.add("n:" + it.id) }
@@ -75,12 +80,16 @@ object Store {
         loaded = true
     }
 
-    private fun readJson(f: File): Any? = try { if (f.exists()) org.json.JSONTokener(f.readText()).nextValue() else null } catch (e: Exception) { null }
+    private fun parse(f: File): Any? = try { if (f.exists() && f.length() > 1) org.json.JSONTokener(f.readText()).nextValue() else null } catch (e: Exception) { null }
+
+    /** The file, or its last good copy (.bak) when it is missing, empty or damaged (power loss, full storage). */
+    private fun readJson(f: File): Any? = parse(f) ?: parse(File(f.path + ".bak"))
 
     private fun readAll() {
         (readJson(File(dir, "state.json")) as? JSONObject)?.let { s ->
             lang = s.optString("lang", lang); dark = s.optBoolean("dark", true)
-            remInactive = s.optBoolean("remInactive", true); remBooks = s.optBoolean("remBooks", true)
+            remInactive = s.optBoolean("remInactive", true); remBooks = s.optBoolean("remBooks", true); readTotal = s.optLong("readTotal", -1L)
+            aiModel = s.optString("aiModel", "")
             textZoom = s.optDouble("textZoom", 1.0).toFloat().coerceIn(0.6f, 3.0f); toolsAll = s.optBoolean("toolsAll", false); notifAsked = s.optBoolean("notifAsked", false); lastOpen = s.optLong("lastOpen", 0L)
             s.optJSONArray("cats")?.let { a -> for (i in 0 until a.length()) a.getJSONObject(i).let { cats.add(Cat(it.getString("id"), it.getString("name"), it.optString("color", CAT_COLORS[0]))) } }
         }
@@ -95,10 +104,30 @@ object Store {
         }
         (readJson(File(dir, "library.json")) as? JSONArray)?.let { a ->
             for (i in 0 until a.length()) a.optJSONObject(i)?.let { o ->
-                val file = o.optString("file")
-                if (File(dir, file).exists()) books.add(bookFrom(o)) else purged++
+                try { books.add(bookFrom(o)) } catch (e: Exception) { /* one damaged entry must not hide the others */ }
             }
         }
+        recoverBooks()
+        if (readTotal < 0) { readTotal = books.sumOf { it.time }; dirty.add("state") }
+    }
+
+    /**
+     * Book files that are on disk but missing from the library list (the list file was lost or damaged) are added back, so a
+     * book never vanishes while its file still exists. Entries whose file is gone are kept and shown as missing instead.
+     */
+    private fun recoverBooks() {
+        try {
+            val known = books.map { it.file }.toSet()
+            val rx = Regex("^\\d{10,}\\.(pdf|epub|mobi|docx|cbz|txt|html)$")
+            var n = 0
+            dir.listFiles()?.filter { rx.matches(it.name) && it.name !in known }?.sortedBy { it.name }?.forEach { f ->
+                if (books.size >= 10) return@forEach
+                val b = Book(newId(), "Book " + (++n), f.extension, f.name)
+                try { com.notia.mobile.sys.Library.prepare(b) } catch (e: Throwable) {}
+                books.add(b); purged++
+            }
+            if (purged > 0) dirty.add("lib")
+        } catch (e: Exception) {}
     }
 
     private fun marks(a: JSONArray?): MutableList<Mark> {
@@ -160,6 +189,9 @@ object Store {
     fun saveState() = mark("state")
     fun saveTasks() = mark("tasks")
     fun saveLib() = mark("lib")
+
+    /** Reading time: one place, so the total survives book removal. */
+    fun addRead(b: Book, secs: Int) { b.time += secs; if (readTotal < 0) readTotal = 0; readTotal += secs; b.last = System.currentTimeMillis(); mark("lib"); dirty.add("state") }
     fun saveNote(n: Note) = mark("n:" + n.id)
 
     private fun marksJson(l: List<Mark>) = JSONArray().also { a -> l.forEach { m -> a.put(JSONObject().put("id", m.id).put("pct", m.pct).put("page", m.page).put("text", m.text ?: "").put("color", m.color).put("rects", m.rects ?: "")) } }
@@ -171,7 +203,7 @@ object Store {
         for (k in dirty) when {
             k == "state" -> jobs.add(File(dir, "state.json") to JSONObject().put("lang", lang).put("dark", dark)
                 .put("remInactive", remInactive).put("remBooks", remBooks).put("textZoom", textZoom.toDouble())
-                .put("toolsAll", toolsAll).put("notifAsked", notifAsked).put("lastOpen", lastOpen)
+                .put("toolsAll", toolsAll).put("notifAsked", notifAsked).put("lastOpen", lastOpen).put("readTotal", readTotal).put("aiModel", aiModel)
                 .put("cats", JSONArray().also { a -> cats.forEach { a.put(JSONObject().put("id", it.id).put("name", it.name).put("color", it.color)) } }).toString())
             k == "tasks" -> jobs.add(File(dir, "tasks.json") to JSONArray().also { a -> tasks.forEach { a.put(JSONObject().put("id", it.id).put("title", it.title).put("due", it.due ?: JSONObject.NULL).put("done", it.done).put("armed", it.armed)) } }.toString())
             k == "lib" -> jobs.add(File(dir, "library.json") to JSONArray().also { a -> books.forEach { b ->
@@ -187,7 +219,13 @@ object Store {
         if (jobs.isEmpty() && dels.isEmpty()) return
         io.execute {
             for ((f, s) in jobs) try {
-                val tmp = File(f.parentFile, f.name + ".tmp"); tmp.writeText(s)
+                val tmp = File(f.parentFile, f.name + ".tmp")
+                java.io.FileOutputStream(tmp).use { o -> o.write(s.toByteArray(Charsets.UTF_8)); o.fd.sync() }
+                // keep the previous good version: if this file is ever damaged, the app falls back to it instead of starting empty
+                if (f.length() > 1 && f.parentFile!!.name != "notes") try {
+                    val bak = File(f.path + ".bak")
+                    if (!bak.exists() || System.currentTimeMillis() - bak.lastModified() > 5 * 60_000L) f.copyTo(bak, true)
+                } catch (e: Exception) {}
                 if (!tmp.renameTo(f)) { f.delete(); tmp.renameTo(f) }
             } catch (e: Exception) {}
             for (f in dels) f.delete()

@@ -326,5 +326,6 @@ object Library {
 
     fun delete(b: Book) {
         Store.bookFile(b).delete(); File(Store.dir, "covers/${b.id}.jpg").delete()
+        com.notia.mobile.core.InkStore.delete(b.id); com.notia.mobile.core.ChatStore.delete(b.id); BookText.delete(b)
     }
 }

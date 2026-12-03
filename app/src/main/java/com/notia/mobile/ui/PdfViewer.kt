@@ -16,6 +16,8 @@ import android.view.View
 import android.widget.OverScroller
 import com.notia.mobile.MainActivity
 import com.notia.mobile.core.Mark
+import com.notia.mobile.core.Pen
+import com.notia.mobile.core.Stroke
 import com.notia.mobile.core.newId
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.pdmodel.PDDocument
@@ -156,7 +158,27 @@ class PdfView(
     private var marks: List<Mark> = emptyList()
     private var markRects: Map<String, List<RectF>> = emptyMap()
 
+    // ---- pen ink (stylus) ----
+    private var ink: MutableMap<Int, MutableList<Stroke>> = HashMap()
+    private var onInk: () -> Unit = {}
+    private var onPen: () -> Unit = {}
+    private val history = ArrayList<Pair<Int, Stroke>>()      // strokes in the order they were drawn, for undo
+    private var penPage = -1; private var penStroke: Stroke? = null; private var penErase = false
+    private var penPts = ArrayList<Float>()
+    private val inkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
+    private val inkPath = android.graphics.Path()
+
     init { setBackgroundColor(Th.bg) }
+
+    /** Ink saved for this book; [changed] is called after every stroke or erase, [penSeen] the first time a stylus touches the page. */
+    fun setInk(m: MutableMap<Int, MutableList<Stroke>>, changed: () -> Unit, penSeen: () -> Unit) { ink = m; onInk = changed; onPen = penSeen; invalidate() }
+    fun inkMap(): Map<Int, List<Stroke>> = ink
+    fun hasInk() = ink.values.any { it.isNotEmpty() }
+
+    fun undoInk(): Boolean {
+        val h = history.removeLastOrNull() ?: return false
+        ink[h.first]?.remove(h.second); invalidate(); onInk(); return true
+    }
 
     // ---------------------------------------------------------------- opening and layout
 
@@ -326,6 +348,7 @@ class PdfView(
             hlPaint.color = (if (m.color != 0) m.color else HL_COLORS[0]) and 0x00FFFFFF or 0x77000000
             for (r in markRects[m.id] ?: emptyList()) c.drawRect(pl + r.left * pwid, pt + r.top * phei, pl + r.right * pwid, pt + r.bottom * phei, hlPaint)
         }
+        ink[i]?.let { for (st in it) drawStroke(c, st, pl, pt, pwid, phei) }
         // live selection
         if (selPage == i) {
             for (r in selectionRects()) c.drawRect(pl + r.left * pwid, pt + r.top * phei, pl + r.right * pwid, pt + r.bottom * phei, selPaint)
@@ -380,10 +403,92 @@ class PdfView(
         }
     }
 
+    private fun drawStroke(c: Canvas, st: Stroke, pl: Float, pt: Float, pwid: Float, phei: Float) {
+        val p = st.pts
+        if (p.size < 2) return
+        inkPaint.color = st.color; inkPaint.alpha = if (st.hl) 90 else 255
+        inkPaint.strokeWidth = Math.max(1f, st.w * pwid)
+        inkPath.rewind()
+        var k = 0
+        var px = pl + p[0] * pwid; var py = pt + p[1] * phei
+        inkPath.moveTo(px, py)
+        if (p.size == 2) inkPath.lineTo(px + 0.1f, py)
+        k = 2
+        while (k + 1 < p.size) {   // midpoints give smooth curves instead of corners
+            val x = pl + p[k] * pwid; val y = pt + p[k + 1] * phei
+            inkPath.quadTo(px, py, (px + x) / 2f, (py + y) / 2f)
+            px = x; py = y; k += 2
+        }
+        inkPath.lineTo(px, py)
+        c.drawPath(inkPath, inkPaint)
+    }
+
+    private fun addPenPoint(x: Float, y: Float) {
+        val pg = penPage; if (pg < 0 || pg >= n) return
+        val nx = ((contentX(x) - left) / dwI).coerceIn(0f, 1f); val ny = ((contentY(y) - tops[pg]) / dhI[pg]).coerceIn(0f, 1f)
+        if (penPts.size >= 2 && Math.abs(penPts[penPts.size - 2] - nx) < 0.0008f && Math.abs(penPts[penPts.size - 1] - ny) < 0.0008f) return
+        penPts.add(nx); penPts.add(ny)
+        penStroke?.pts = penPts.toFloatArray()
+    }
+
+    private fun eraseAt(x: Float, y: Float) {
+        val pg = penPage; val list = ink[pg] ?: return
+        if (pg < 0 || pg >= n) return
+        val px = contentX(x) - left; val py = contentY(y) - tops[pg]
+        val r = a.dpf(14f); val r2 = r * r
+        val it = list.iterator(); var hit = false
+        while (it.hasNext()) {
+            val st = it.next(); val p = st.pts; var k = 0; var near = false
+            while (k + 1 < p.size) { val dx = p[k] * dwI - px; val dy = p[k + 1] * dhI[pg] - py; if (dx * dx + dy * dy < r2) { near = true; break }; k += 2 }
+            if (near) { it.remove(); history.removeAll { h -> h.second === st }; hit = true }
+        }
+        if (hit) { invalidate(); onInk() }
+    }
+
+    /** The stylus draws (or erases with its button or the eraser end); fingers keep scrolling and zooming. Returns true when the event was a pen event. */
+    private fun penTouch(ev: MotionEvent): Boolean {
+        val tool = ev.getToolType(0)
+        val isPen = tool == MotionEvent.TOOL_TYPE_STYLUS || tool == MotionEvent.TOOL_TYPE_ERASER
+        if (!isPen && penPage < 0) return false
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                if (scaling) return false
+                val cy = contentY(ev.y); val i = pageAtY(cy)
+                parent?.requestDisallowInterceptTouchEvent(true)
+                if (cy < tops[i] || cy > tops[i] + dhI[i]) return true
+                onPen()
+                clearSelection()
+                penPage = i
+                penErase = Pen.eraser || tool == MotionEvent.TOOL_TYPE_ERASER || (ev.buttonState and MotionEvent.BUTTON_STYLUS_PRIMARY) != 0
+                if (penErase) eraseAt(ev.x, ev.y)
+                else {
+                    penPts = ArrayList()
+                    val st = Stroke(Pen.color, Pen.width * a.resources.displayMetrics.density / Math.max(1, dwI), Pen.highlighter, FloatArray(0))
+                    penStroke = st; ink.getOrPut(i) { ArrayList() }.add(st)
+                    addPenPoint(ev.x, ev.y)
+                }
+            }
+            MotionEvent.ACTION_MOVE -> if (penPage >= 0) {
+                for (h in 0 until ev.historySize) { if (penErase) eraseAt(ev.getHistoricalX(h), ev.getHistoricalY(h)) else addPenPoint(ev.getHistoricalX(h), ev.getHistoricalY(h)) }
+                if (penErase) eraseAt(ev.x, ev.y) else addPenPoint(ev.x, ev.y)
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (penPage >= 0) {
+                val st = penStroke
+                if (st != null) {
+                    if (st.pts.isEmpty()) ink[penPage]?.remove(st) else { history.add(penPage to st); onInk() }
+                }
+                penStroke = null; penPage = -1; penErase = false
+            }
+        }
+        invalidate()
+        return true
+    }
+
     // ---------------------------------------------------------------- touch
 
     override fun onTouchEvent(ev: MotionEvent): Boolean {
         if (n == 0) return true
+        if (penTouch(ev)) return true
         if (dragHandle != 0 || extending) {
             when (ev.actionMasked) {
                 MotionEvent.ACTION_MOVE -> moveSelection(ev.x, ev.y)
@@ -444,7 +549,13 @@ class PdfView(
                 val st = WordStripper(pw[page], ph[page])
                 st.setSortByPosition(true); st.setStartPage(page + 1); st.setEndPage(page + 1)
                 st.getText(pd)
-                res = PdfPageText(st.words)
+                var words: List<PdfWord> = st.words
+                // a scanned page has no text layer: read it with on-device OCR so it can be selected, copied and highlighted too
+                if (words.isEmpty()) {
+                    a.post(Runnable { if (!closed) a.toast(L("Reading the text on this page…", "Lecture du texte de cette page…")) })
+                    words = try { com.notia.mobile.sys.Ocr.pageWords(file, page) } catch (e: Throwable) { emptyList() }
+                }
+                res = PdfPageText(words)
             } catch (e: Throwable) { res = PdfPageText(emptyList()) }
             a.post(Runnable {
                 if (closed) return@Runnable
@@ -561,6 +672,18 @@ class PdfView(
         markRects = marks.associate { it.id to parseRects(it.rects) }
         invalidate()
     }
+
+    /** Index of the page in the middle of the screen. */
+    fun currentPage(): Int = if (n == 0) 0 else pageAtY(sy + height / 2f).coerceIn(0, n - 1)
+
+    /** The text layer of a page (null when it has none, as in scanned PDFs). Blocking: call from a worker thread. */
+    fun pageTextOrNull(page: Int): String? = try {
+        textIo.submit(java.util.concurrent.Callable<String?> {
+            if (pd == null) { PDFBoxResourceLoader.init(a.applicationContext); pd = PDDocument.load(file) }
+            val st = PDFTextStripper(); st.setSortByPosition(true); st.setStartPage(page + 1); st.setEndPage(page + 1)
+            st.getText(pd).trim().ifEmpty { null }
+        }).get()
+    } catch (e: Throwable) { null }
 
     fun close() {
         if (n > 0 && !closed) onProgress(fraction())

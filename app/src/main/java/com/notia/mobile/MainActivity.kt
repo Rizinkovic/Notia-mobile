@@ -224,6 +224,13 @@ class MainActivity : Activity(), MainActivityLike {
         }
     }
 
+    /** Saving into Documents/Notia needs a permission only on Android 9 and older. */
+    fun requestStorage(cb: (Boolean) -> Unit) {
+        if (Build.VERSION.SDK_INT >= 29 || checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED) { cb(true); return }
+        permCb = cb
+        requestPermissions(arrayOf(android.Manifest.permission.WRITE_EXTERNAL_STORAGE), 22)
+    }
+
     override fun requestNotifPermission(cb: (Boolean) -> Unit) {
         if (Build.VERSION.SDK_INT < 33) { cb(true); return }
         permCb = cb
@@ -233,7 +240,7 @@ class MainActivity : Activity(), MainActivityLike {
     @Deprecated("framework callback")
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == 21) { val cb = permCb; permCb = null; cb?.invoke(grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) }
+        if (requestCode == 21 || requestCode == 22) { val cb = permCb; permCb = null; cb?.invoke(grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) }
     }
 
     override fun onResume() {

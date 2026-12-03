@@ -27,10 +27,13 @@ import com.notia.mobile.books.TextBook
 import com.notia.mobile.books.TocItem
 import com.notia.mobile.books.openTextBook
 import com.notia.mobile.core.Book
+import com.notia.mobile.core.InkStore
 import com.notia.mobile.core.Mark
+import com.notia.mobile.core.Pen
 import com.notia.mobile.core.Store
 import com.notia.mobile.core.fmtTime
 import com.notia.mobile.core.newId
+import com.notia.mobile.sys.Ocr
 import com.notia.mobile.sys.Reminders
 import org.json.JSONArray
 import org.json.JSONObject
@@ -47,6 +50,9 @@ class ReaderScreen(private val a: MainActivity, bookId: String) : Screen() {
     private var web: WebView? = null
     private var pdf: PdfView? = null
     private val selBar = FrameLayout(a)
+    private val penBar = PenBar(a) { undoInk() }
+    private var inkSave: Runnable? = null
+    private var webPen = false
     private var lastColor = HL_COLORS[0]
     private var webSel = ""
     private var tb: TextBook? = null
@@ -60,7 +66,7 @@ class ReaderScreen(private val a: MainActivity, bookId: String) : Screen() {
     private val tick = object : Runnable {
         override fun run() {
             val b = book ?: return
-            if (loaded && visible && a.resumed) { b.time += 5; b.last = System.currentTimeMillis(); Store.saveLib(); updateStats() }
+            if (loaded && visible && a.resumed) { Store.addRead(b, 5); updateStats() }
             if (!destroyed) ticker.postDelayed(this, 5000)
         }
     }
@@ -80,7 +86,9 @@ class ReaderScreen(private val a: MainActivity, bookId: String) : Screen() {
         val pill = a.hbox {
             background = a.glass(32f); elevation = a.dpf(10f); setPadding(a.dp(8), a.dp(6), a.dp(8), a.dp(6))
             put(a.iconBtn(R.drawable.ic_pen, L("Highlight", "Surligner"), lastColor, 22) { highlight(lastColor) }, a.dp(44), a.dp(44), 0f, 0, 0, 2, 0)
-            put(a.iconBtn(R.drawable.ic_bookmark, L("Bookmark", "Marque-page"), Th.ink, 22) { bookmark() }, a.dp(44), a.dp(44), 0f, 0, 0, 4, 0)
+            put(a.iconBtn(R.drawable.ic_bookmark, L("Bookmark", "Marque-page"), Th.ink, 22) { bookmark() }, a.dp(44), a.dp(44), 0f, 0, 0, 2, 0)
+            put(a.iconBtn(R.drawable.ic_ink, L("Draw with a stylus", "Dessiner avec un stylet"), Th.ink, 22) { penBar.toggle() }, a.dp(44), a.dp(44), 0f, 0, 0, 2, 0)
+            if (b?.kind == "pdf") put(a.iconBtn(R.drawable.ic_doc, L("Extract the text of this page", "Extraire le texte de cette page"), Th.ink, 22) { pageText() }, a.dp(44), a.dp(44), 0f, 0, 0, 2, 0)
             put(sep(), 1, a.dp(24), 0f, 0, 0, 4, 0)
             put(a.iconBtn(R.drawable.ic_bullets, L("Contents, bookmarks and highlights", "Sommaire, marque-pages et surlignages"), Th.ink, 22) { panel(0) }, a.dp(44), a.dp(44))
         }
@@ -105,6 +113,18 @@ class ReaderScreen(private val a: MainActivity, bookId: String) : Screen() {
         selBar.addView(sel, FrameLayout.LayoutParams(WRAP, WRAP))
         selBar.visibility = View.GONE
         root.addView(selBar, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).also { it.bottomMargin = a.dp(92) })
+        root.addView(penBar.view, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).also { it.bottomMargin = a.dp(92) })
+
+        // the Gemini button: a small see-through glass disc floating at the edge of every book
+        if (b != null) {
+            val gem = FrameLayout(a).apply {
+                background = a.glass(26f); elevation = a.dpf(8f); contentDescription = L("Ask Gemini about this book", "Interroger Gemini sur ce livre")
+                alpha = 0.92f; isClickable = true
+                addView(a.icon(R.drawable.ic_gemini, 0xFF4E8CFF.toInt(), 24), FrameLayout.LayoutParams(a.dp(24), a.dp(24), Gravity.CENTER))
+                setOnClickListener { clearSelection(); a.push(AiChatScreen(a, b.id, pct)) }
+            }
+            root.addView(gem, FrameLayout.LayoutParams(a.dp(52), a.dp(52), Gravity.BOTTOM or Gravity.END).also { it.bottomMargin = a.dp(96); it.rightMargin = a.dp(14) })
+        }
         updateStats()
         if (b == null) message(L("This book is no longer in the library.", "Ce livre n’est plus dans la bibliothèque."), false) else open(b)
     }
@@ -143,6 +163,7 @@ class ReaderScreen(private val a: MainActivity, bookId: String) : Screen() {
                 { message(L("This PDF could not be opened. It may be damaged or password-protected.", "Ce PDF n’a pas pu être ouvert. Il est peut-être endommagé ou protégé par mot de passe."), true) },
                 { on -> selBar.visibility = if (on) View.VISIBLE else View.GONE })
             p.setHighlights(b.hl)
+            p.setInk(InkStore.loadPdf(b.id), { saveInk() }, { penBar.show() })
             pdf = p
             // PdfScroll must be attached to get a width before it starts loading
             content.removeAllViews(); content.addView(p, FrameLayout.LayoutParams(MATCH, MATCH))
@@ -167,12 +188,14 @@ class ReaderScreen(private val a: MainActivity, bookId: String) : Screen() {
             for (i in content.childCount - 1 downTo 0) if (content.getChildAt(i) is android.widget.ProgressBar) content.removeViewAt(i)
             val hl = JSONArray(); book?.hl?.forEach { m -> m.text?.let { hl.put(JSONObject().put("t", it).put("c", hex(m.color))) } }
             web?.evaluateJavascript("applyHl($hl)", null)
+            book?.let { web?.evaluateJavascript("applyInk(" + JSONObject.quote(InkStore.loadWeb(it.id)) + ")", null) }
         }) }
         @JavascriptInterface fun progress(p: Double) { a.post(Runnable { this@ReaderScreen.progress(p) }) }
         @JavascriptInterface fun highlight(text: String, color: String) { a.post(Runnable { addHighlight(text, try { Color.parseColor(color) } catch (e: Exception) { 0 }) }) }
         @JavascriptInterface fun sel(text: String) { a.post(Runnable { webSel = text; selBar.visibility = if (text.isNotBlank()) View.VISIBLE else View.GONE }) }
         @JavascriptInterface fun zoom(z: Double) { a.post(Runnable { Store.textZoom = z.toFloat().coerceIn(0.6f, 3f); Store.saveState() }) }
         @JavascriptInterface fun link(url: String) { a.post(Runnable { try { a.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } catch (e: Exception) {} }) }
+        @JavascriptInterface fun ink(json: String) { book?.let { InkStore.saveWeb(it.id, json) } }
         @JavascriptInterface fun error() { a.post(Runnable { message(errorText("invalid"), true) }) }
     }
 
@@ -196,7 +219,28 @@ class ReaderScreen(private val a: MainActivity, bookId: String) : Screen() {
             }
             override fun onScaleEnd(d: android.view.ScaleGestureDetector) { if (Math.abs(acc - 1f) > 0.005f) w.evaluateJavascript("zoomMul($acc)", null); acc = 1f }
         })
-        w.setOnTouchListener { _, ev -> pinch.onTouchEvent(ev); false }
+        val density = a.resources.displayMetrics.density
+        fun cssPx(v: Float) = Math.round(v / density * 10) / 10.0
+        w.setOnTouchListener { _, ev ->
+            val tool = ev.getToolType(0)
+            if (webPen || tool == android.view.MotionEvent.TOOL_TYPE_STYLUS || tool == android.view.MotionEvent.TOOL_TYPE_ERASER) {
+                when (ev.actionMasked) {
+                    android.view.MotionEvent.ACTION_DOWN -> {
+                        webPen = true; penBar.show(); clearSelection()
+                        val er = Pen.eraser || tool == android.view.MotionEvent.TOOL_TYPE_ERASER || (ev.buttonState and android.view.MotionEvent.BUTTON_STYLUS_PRIMARY) != 0
+                        w.evaluateJavascript("pb(${cssPx(ev.x)},${cssPx(ev.y)},'${Pen.css()}',${Pen.width},${Pen.highlighter},$er)", null)
+                    }
+                    android.view.MotionEvent.ACTION_MOVE -> {
+                        val sb = StringBuilder("[")
+                        for (i in 0 until ev.historySize) sb.append(cssPx(ev.getHistoricalX(i))).append(',').append(cssPx(ev.getHistoricalY(i))).append(',')
+                        sb.append(cssPx(ev.x)).append(',').append(cssPx(ev.y)).append(']')
+                        w.evaluateJavascript("pm($sb)", null)
+                    }
+                    android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> { webPen = false; w.evaluateJavascript("pe()", null) }
+                }
+                true
+            } else { pinch.onTouchEvent(ev); false }
+        }
         val html = Pages.load(a, "reader.html", mapOf("%NONCE%" to page, "%BG%" to cssColor(Th.bg), "%INK%" to cssColor(Th.ink), "%SUB%" to cssColor(Th.sub),
             "%ACCENT%" to cssColor(Th.accent), "%HL%" to "#FFE08A", "%ZOOM%" to Store.textZoom.toString(), "%COMIC%" to t.comic.toString(), "%LOADING%" to L("Opening…", "Ouverture…"))).toByteArray(Charsets.UTF_8)
         w.webViewClient = object : WebViewClient() {
@@ -261,6 +305,49 @@ class ReaderScreen(private val a: MainActivity, bookId: String) : Screen() {
         b.bm.add(Mark(newId(), pct, pg, null)); b.bm.sortBy { it.pct }; Store.saveLib(); a.toast(L("Bookmark added.", "Marque-page ajouté."))
     }
 
+    // ---- pen ink ----
+    private fun saveInk() {
+        val p = pdf ?: return; val b = book ?: return
+        inkSave?.let { ticker.removeCallbacks(it) }
+        inkSave = Runnable { InkStore.savePdf(b.id, p.inkMap()) }.also { ticker.postDelayed(it, 600) }
+    }
+
+    private fun undoInk() {
+        val p = pdf
+        if (p != null) { if (!p.undoInk()) a.toast(L("Nothing to undo.", "Rien à annuler.")); return }
+        web?.evaluateJavascript("inkUndo()") { v -> if (v != "true") a.toast(L("Nothing to undo.", "Rien à annuler.")) }
+    }
+
+    // ---- text of the current page (OCR for scanned pages) ----
+    private fun pageText() {
+        val b = book ?: return; val p = pdf ?: return
+        val idx = p.currentPage()
+        val s = Sheet(a, L("Text of page ${idx + 1}", "Texte de la page ${idx + 1}"))
+        val status = a.text(L("Reading the page…", "Lecture de la page…"), 14f, Th.sub)
+        s.body.put(status, MATCH, WRAP, 0f, 0, 0, 0, 10)
+        s.show()
+        Thread {
+            val f = Store.bookFile(b)
+            val res: String? = try {
+                val t = p.pageTextOrNull(idx)
+                if (!t.isNullOrBlank()) t else Ocr.pageText(f, idx)
+            } catch (e: Ocr.Unavailable) { null } catch (e: Throwable) { "" }
+            a.post(Runnable {
+                if (!s.isShowing) return@Runnable
+                if (res == null) { status.text = L("Text recognition is not ready yet. Turn the internet on for a moment so Google Play services can download it, then try again.", "La reconnaissance de texte n’est pas prête. Activez Internet un instant pour que les services Google Play la téléchargent, puis réessayez."); return@Runnable }
+                if (res.isBlank()) { status.text = L("No text was found on this page.", "Aucun texte trouvé sur cette page."); return@Runnable }
+                s.body.removeView(status)
+                s.body.put(a.text(res, 14f, Th.ink).apply { setTextIsSelectable(true); setLineSpacing(0f, 1.2f) }, MATCH, WRAP, 0f, 0, 0, 0, 14)
+                s.body.put(a.pill(L("Copy", "Copier"), false) {
+                    (a.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Notia", res)); a.toast(L("Copied.", "Copié."))
+                }, MATCH, WRAP, 0f, 0, 0, 0, 8)
+                s.body.put(a.pill(L("Save as a note", "Enregistrer dans une note")) {
+                    val n = NoteMaker.create(b.title + " — p. ${idx + 1}", NoteMaker.htmlOfText(res)); s.dismiss(); a.push(EditorScreen(a, n.id))
+                })
+            })
+        }.start()
+    }
+
     // ---- panel: contents, bookmarks, highlights ----
     private fun panel(tab: Int) {
         val b = book ?: return
@@ -323,6 +410,8 @@ class ReaderScreen(private val a: MainActivity, bookId: String) : Screen() {
 
     override fun onDestroy() {
         destroyed = true; ticker.removeCallbacks(tick)
+        inkSave?.let { ticker.removeCallbacks(it) }
+        pdf?.let { p -> book?.let { InkStore.savePdf(it.id, p.inkMap()) } }
         pdf?.close(); pdf = null
         web?.let { w -> (w.parent as? ViewGroup)?.removeView(w); w.removeJavascriptInterface("Notia"); w.destroy() }; web = null
         tb?.close(); tb = null

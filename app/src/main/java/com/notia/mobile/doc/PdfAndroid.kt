@@ -88,6 +88,19 @@ object Images {
         return if (s.bytes.size < bytes.size) s else null
     }
 
+    /** "Scanned by Notia", small, bottom right, on every scanned page. Returns a bitmap that can be drawn on (copying when needed). */
+    fun sign(src: Bitmap): Bitmap {
+        val b = if (src.isMutable) src else src.copy(Bitmap.Config.ARGB_8888, true).also { if (it !== src) src.recycle() }
+        val size = Math.max(14f, Math.min(b.width, b.height) / 40f)
+        val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = size; textAlign = android.graphics.Paint.Align.RIGHT; typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.ITALIC)
+            color = 0xCC4A4660.toInt(); setShadowLayer(size / 6f, 0f, 0f, 0xE6FFFFFF.toInt())
+        }
+        val m = size * 0.9f
+        Canvas(b).drawText("Scanned by Notia", b.width - m, b.height - m, p)
+        return b
+    }
+
     /** Reads a picture from a content/file URI, applies its EXIF rotation and shrinks it to [longEdge] pixels. */
     fun load(ctx: Context, uri: Uri, longEdge: Int): Bitmap {
         val cr = ctx.contentResolver
@@ -178,7 +191,7 @@ object PdfAndroid : PdfAssets {
 
 /** Builds a PDF from scanned pages: one picture per page, sized like iPhone Notes scans, a few hundred KB per page. */
 object ScanPdf {
-    /** Long edge of a page picture: A4 at about 200 dpi. */
+    /** Long edge of a page picture: A4 at about 200 dpi (a little less for very long scans, so 100 pages stay light). */
     private const val LONG_EDGE = 1650
     private const val QUALITY = 68
 
@@ -186,9 +199,11 @@ object ScanPdf {
     fun build(ctx: Context, pages: List<Uri>, title: String, onPage: (Int) -> Unit = {}): ByteArray {
         val doc = PdfDoc(title)
         var n = 0
+        val edge = if (pages.size > 50) 1400 else LONG_EDGE
+        val quality = if (pages.size > 50) 62 else QUALITY
         for (u in pages) {
-            val bmp = Images.load(ctx, u, LONG_EDGE)
-            val img = PdfImage(bmp.width, bmp.height, Images.jpeg(bmp, QUALITY), true)
+            val bmp = Images.sign(Images.load(ctx, u, edge))
+            val img = PdfImage(bmp.width, bmp.height, Images.jpeg(bmp, quality), true)
             val portrait = bmp.height >= bmp.width
             val pw = if (portrait) 595f else 842f
             val ph = if (portrait) 842f else 595f

@@ -336,16 +336,20 @@ class TransferScreen(private val a: MainActivity, pre: String? = null) : Screen(
         val sv = a.vscroll {
             setPadding(a.dp(20), a.dp(14), a.dp(20), a.dp(40))
             // desktop sync
-            put(section(L("Sync from desktop", "Synchroniser depuis le bureau")) {
+            put(section(L("Receive by QR code", "Recevoir par QR code")) {
+                put(a.text(L("From another phone: tap “Scan a QR code” and scan the code its Notia shows under Send notes.", "Depuis un autre téléphone : touchez « Scanner un QR code » et scannez le code affiché par son Notia sous Envoyer des notes."), 13f, Th.sub).apply { setLineSpacing(0f, 1.15f) }, MATCH, WRAP, 0f, 0, 0, 0, 8)
                 put(a.text(L("On Notia Desktop open Share → “Sync notes to phone (QR)”, then scan the code. One scan is enough. Both devices must be on the same Wi-Fi.", "Sur Notia Desktop ouvrez Partager → « Synchroniser vers le téléphone (QR) », puis scannez le code. Un seul scan suffit. Les deux appareils doivent être sur le même Wi-Fi."), 13f, Th.sub).apply { setLineSpacing(0f, 1.15f) }, MATCH, WRAP, 0f, 0, 0, 0, 12)
-                put(a.pill(L("Scan desktop QR code", "Scanner le QR code du bureau")) { scan() })
+                put(a.pill(L("Scan a QR code", "Scanner un QR code")) { scan() })
                 val link = a.field(L("…or paste the link under the QR code", "…ou collez le lien sous le QR code"))
                 put(link, MATCH, WRAP, 0f, 0, 10, 0, 0)
                 put(a.pill(L("Use link", "Utiliser le lien"), false) { handle(link.text.toString()) }, MATCH, WRAP, 0f, 0, 8, 0, 0)
             }, MATCH, WRAP, 0f, 0, 0, 0, 14)
             // send
             put(section(L("Send notes", "Envoyer des notes")) {
+                put(a.text(L("1. Tick the notes to send.", "1. Cochez les notes à envoyer."), 13f, Th.sub), MATCH, WRAP, 0f, 0, 0, 0, 6)
                 put(notesBox)
+                put(a.text(L("2. To another phone: show a QR code, and scan it with the other phone's Notia (Notes → Transfer → Scan a QR code). Both phones must be on the same Wi-Fi, or one on the other's hotspot.", "2. Vers un autre téléphone : affichez un QR code et scannez-le avec Notia sur l’autre téléphone (Notes → Transfert → Scanner un QR code). Les deux téléphones doivent être sur le même Wi-Fi, ou l’un sur le point d’accès de l’autre."), 13f, Th.sub).apply { setLineSpacing(0f, 1.15f) }, MATCH, WRAP, 0f, 0, 12, 0, 10)
+                put(a.pill(L("Show QR code to send", "Afficher le QR code d’envoi")) { showQr() })
                 put(a.text(L("To the desktop: tick notes, then scan the QR code of Notia Desktop → Share → “Receive notes from phone”.", "Vers le bureau : cochez des notes, puis scannez le QR code de Notia Desktop → Partager → « Recevoir des notes du téléphone »."), 13f, Th.sub).apply { setLineSpacing(0f, 1.15f) }, MATCH, WRAP, 0f, 0, 12, 0, 10)
                 put(a.pill(L("Scan desktop QR code and send", "Scanner le QR du bureau et envoyer")) { scan() })
                 put(a.text(L("To another phone: enter the address and code it shows under “Receive notes”.", "Vers un autre téléphone : entrez l’adresse et le code affichés sous « Recevoir des notes »."), 13f, Th.sub).apply { setLineSpacing(0f, 1.15f) }, MATCH, WRAP, 0f, 0, 16, 0, 0)
@@ -406,6 +410,35 @@ class TransferScreen(private val a: MainActivity, pre: String? = null) : Screen(
             }
             a.post(Runnable { report.text = lines.joinToString("\n"); busy = false })
         }.start()
+    }
+
+    private var offer: Net.Offer? = null
+
+    /** The sender's half of phone-to-phone transfer: a QR code that the receiving phone scans to pull the chosen notes. */
+    private fun showQr() {
+        val notes = Store.notes.filter { it.id in selected }
+        if (notes.isEmpty()) { report.text = L("Select at least one note.", "Sélectionnez au moins une note."); return }
+        val ip = Net.myIp()
+        if (ip == null) { a.info(L("No Wi-Fi found", "Aucun Wi-Fi trouvé"), L("Connect both phones to the same Wi-Fi, or turn on this phone's hotspot and join it with the other phone. Then try again.", "Connectez les deux téléphones au même Wi-Fi, ou activez le point d’accès de ce téléphone et connectez-y l’autre. Puis réessayez.")); return }
+        val body = Net.payload(notes).toByteArray(Charsets.UTF_8)
+        if (body.size > Net.MAX_BODY - 200_000) { a.info(L("Too much to send at once", "Trop volumineux pour un seul envoi"), L("These notes (with their pictures) are too large for one transfer. Send fewer notes at a time.", "Ces notes (avec leurs images) sont trop volumineuses pour un seul envoi. Envoyez-en moins à la fois.")); return }
+        offer?.stop()
+        val token = ByteArray(16).also { java.security.SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
+        val s = Sheet(a, L("Scan with the other phone", "Scannez avec l’autre téléphone"))
+        val status = a.text(L("Waiting for the other phone…", "En attente de l’autre téléphone…"), 14f, Th.sub).apply { gravity = Gravity.CENTER }
+        var sent = 0
+        val o = Net.Offer(token, body) { a.post(Runnable { sent++; status.text = L("Sent ✓  (${notes.size} note(s), $sent time(s))", "Envoyé ✓  (${notes.size} note(s), $sent fois)"); status.setTextColor(Th.accent) }) }
+        if (!o.start()) { a.toast(L("Could not start the transfer.", "Impossible de lancer le transfert.")); return }
+        offer = o
+        val url = "http://$ip:${o.port}/$token/notes"
+        val qr = try { com.notia.mobile.sys.QrCode.bitmap(url, 720) } catch (e: Throwable) { null }
+        if (qr == null) { o.stop(); offer = null; a.toast(L("Could not draw the QR code.", "Impossible de dessiner le QR code.")); return }
+        s.body.put(android.widget.ImageView(a).apply { setImageBitmap(qr); background = a.rounded(0xFFFFFFFF.toInt(), 14f); setPadding(a.dp(10), a.dp(10), a.dp(10), a.dp(10)) }, a.dp(280), a.dp(280)).also { (it.layoutParams as LinearLayout.LayoutParams).gravity = Gravity.CENTER_HORIZONTAL }
+        s.body.put(a.text(L("On the other phone: Notia → Notes → Transfer → Scan a QR code.", "Sur l’autre téléphone : Notia → Notes → Transfert → Scanner un QR code."), 13f, Th.sub).apply { gravity = Gravity.CENTER; setLineSpacing(0f, 1.15f) }, MATCH, WRAP, 0f, 0, 12, 0, 6)
+        s.body.put(status, MATCH, WRAP, 0f, 0, 0, 0, 14)
+        s.body.put(a.pill(L("Done", "Terminé"), false) { s.dismiss() })
+        s.setOnDismissListener { o.stop(); if (offer === o) offer = null }
+        s.show()
     }
 
     private fun scan() {
@@ -544,6 +577,6 @@ class TransferScreen(private val a: MainActivity, pre: String? = null) : Screen(
     private fun stopRx() { server?.stop(); server = null; rxInfo.text = ""; rxCount.text = "" }
 
     override fun view(): View = root
-    override fun onDestroy() { stopRx() }
+    override fun onDestroy() { stopRx(); offer?.stop(); offer = null }
     override fun onBack(): Boolean { return false }
 }

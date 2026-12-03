@@ -56,7 +56,33 @@ window.setContent=function(h){ed.innerHTML=h;chk();ready=true;saved=null;desel()
 window.cmd=function(c,v){restore();document.execCommand('styleWithCSS',false,c==='foreColor'||c==='hiliteColor'||c.indexOf('justify')===0);document.execCommand(c,false,v||null);post()};
 window.block=function(tag){restore();var cur=(document.queryCommandValue('formatBlock')||'').toLowerCase().replace(/[<>]/g,'');document.execCommand('formatBlock',false,cur===tag?'div':tag);post()};
 window.ins=function(h){restore();document.execCommand('insertHTML',false,h);post()};
-window.flush=function(){clearTimeout(t);send()};
+window.flush=function(){bake();clearTimeout(t);send()};
 window.focusEnd=function(){ed.focus();var r=document.createRange();r.selectNodeContents(ed);r.collapse(false);var s=getSelection();s.removeAllRanges();s.addRange(r)};
+/* ---- pen: write on any picture of the note (scanned pages, photos, a handwriting page); merged into the picture a few seconds after the pen lifts ---- */
+var ps=[],pc=null,pimg=null,perase=false,pbt,pcv=document.createElement('canvas'),px=pcv.getContext('2d');
+pcv.style.cssText='position:fixed;left:0;top:0;pointer-events:none;z-index:8';document.body.appendChild(pcv);
+function szP(){var d=window.devicePixelRatio||1;pcv.width=innerWidth*d;pcv.height=innerHeight*d;pcv.style.width=innerWidth+'px';pcv.style.height=innerHeight+'px';px.setTransform(d,0,0,d,0,0);drawP()}
+addEventListener('resize',szP);szP();
+function paintStrokes(g,list,W,H,ox,oy){g.lineCap='round';g.lineJoin='round';list.forEach(function(s){g.strokeStyle=s.c;g.globalAlpha=s.h?.38:1;g.lineWidth=Math.max(1,s.w*W);g.beginPath();
+  for(var i=0;i<s.d.length;i+=2){var x=ox+s.d[i]*W,y=oy+s.d[i+1]*H;if(i)g.lineTo(x,y);else g.moveTo(x,y);if(s.d.length==2)g.lineTo(x+.1,y)}g.stroke()});g.globalAlpha=1}
+function drawP(){px.clearRect(0,0,innerWidth,innerHeight);if(!pimg||!pimg.isConnected)return;var r=pimg.getBoundingClientRect();paintStrokes(px,pc?ps.concat([pc]):ps,r.width,r.height,r.left,r.top)}
+addEventListener('scroll',function(){if(pimg)drawP()});
+function bake(){clearTimeout(pbt);var im=pimg,s=ps;ps=[];pc=null;pimg=null;px.clearRect(0,0,innerWidth,innerHeight);if(!im||!s.length||!im.isConnected)return;
+  var W=im.naturalWidth,H=im.naturalHeight;if(!W||!H)return;var k=Math.min(1,2000/Math.max(W,H)),c=document.createElement('canvas');c.width=Math.round(W*k);c.height=Math.round(H*k);
+  var g=c.getContext('2d');g.drawImage(im,0,0,c.width,c.height);paintStrokes(g,s,c.width,c.height,0,0);
+  var png=/^data:image\/png/.test(im.src);im.src=c.toDataURL(png?'image/png':'image/jpeg',.9);post();place()}
+function eraseP(x,y){if(!pimg)return;var r=pimg.getBoundingClientRect(),n=ps.length;
+  ps=ps.filter(function(s){for(var i=0;i<s.d.length;i+=2){var dx=r.left+s.d[i]*r.width-x,dy=r.top+s.d[i+1]*r.height-y;if(dx*dx+dy*dy<196)return false}return true});if(ps.length!==n)drawP()}
+window.pb=function(x,y,c,w,h,er){clearTimeout(pbt);var e=document.elementFromPoint(x,y),im=e&&e.tagName==='IMG'&&ed.contains(e)?e:null;
+  if(er){perase=true;eraseP(x,y);return}perase=false;
+  if(!im){pc=null;Notia.noPad();return}
+  if(pimg&&pimg!==im)bake();pimg=im;var r=im.getBoundingClientRect();pc={c:c,w:w/r.width,h:!!h,d:[(x-r.left)/r.width,(y-r.top)/r.height]};drawP()};
+window.pm=function(a){if(perase){for(var i=0;i<a.length;i+=2)eraseP(a[i],a[i+1]);return}if(!pc||!pimg)return;var r=pimg.getBoundingClientRect();
+  for(var i=0;i<a.length;i+=2)pc.d.push((a[i]-r.left)/r.width,(a[i+1]-r.top)/r.height);drawP()};
+window.pe=function(){if(pc&&pimg)ps.push(pc);pc=null;perase=false;drawP();clearTimeout(pbt);pbt=setTimeout(bake,4000)};
+window.penUndo=function(){if(!ps.length)return false;ps.pop();drawP();return true};
+window.pad=function(h){var c=document.createElement('canvas');c.width=1200;c.height=1500;var g=c.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,1200,1500);g.strokeStyle='#DCE3F2';g.lineWidth=2;
+  for(var y=110;y<1500;y+=70){g.beginPath();g.moveTo(60,y);g.lineTo(1140,y);g.stroke()}
+  return c.toDataURL('image/png')};
 Notia.ready();
 </script></body></html>

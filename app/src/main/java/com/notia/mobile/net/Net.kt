@@ -32,7 +32,7 @@ import java.net.URL
  */
 object Net {
     const val PORT = 8765
-    private const val MAX_BODY = 20_000_000
+    const val MAX_BODY = 20_000_000
 
     class Target(val host: String, val port: Int, val code: String)
 
@@ -41,8 +41,12 @@ object Net {
         try {
             for (ni in NetworkInterface.getNetworkInterfaces()) {
                 if (!ni.isUp || ni.isLoopback) continue
+                // mobile data, VPN and Wi-Fi Direct interfaces are not the Wi-Fi or hotspot the other phone is on
+                val low = ni.name.lowercase()
+                if (listOf("rmnet", "ccmni", "tun", "ppp", "v4-", "dummy", "p2p", "clat").any { low.startsWith(it) }) continue
                 for (a in ni.inetAddresses) if (a is Inet4Address && a.isSiteLocalAddress) {
-                    if (ni.name.startsWith("wlan") || ni.name.startsWith("ap")) return a.hostAddress
+                    val nm = ni.name.lowercase()
+                    if (nm.startsWith("wlan") || nm.startsWith("swlan") || nm.startsWith("softap") || nm.startsWith("ap") || nm.startsWith("eth")) return a.hostAddress
                     if (fallback == null) fallback = a.hostAddress
                 }
             }
@@ -154,7 +158,7 @@ object Net {
             try {
                 val c = open(ctx, u, bound)
                 c.connectTimeout = 8000; c.readTimeout = readMs; c.instanceFollowRedirects = true
-                c.setRequestProperty("Accept", "application/json, */*"); c.setRequestProperty("User-Agent", "NotiaMobile/1.1.2")
+                c.setRequestProperty("Accept", "application/json, */*"); c.setRequestProperty("User-Agent", "NotiaMobile/1.2.0")
                 try {
                     val code = c.responseCode
                     if (code != 200) throw HttpError(code)
@@ -196,13 +200,13 @@ object Net {
     /** A short, human reason for a failed request, so "sync failed" says why. */
     fun explain(e: Throwable): String = when (e) {
         is HttpError -> when (e.code) {
-            404 -> L2("The desktop does not offer notes at this address (HTTP 404). Make sure the code on the desktop is still showing, or use Notia Desktop's “Wi-Fi share” and scan that code.",
-                "Le bureau ne propose pas de notes à cette adresse (HTTP 404). Vérifiez que le code est toujours affiché sur le bureau, ou utilisez « Partage Wi-Fi » de Notia Desktop et scannez ce code.")
+            404 -> L2("The other device does not offer notes at this address (HTTP 404). Make sure its QR code is still showing, or use Notia Desktop's “Wi-Fi share” and scan that code.",
+                "L’autre appareil ne propose pas de notes à cette adresse (HTTP 404). Vérifiez que son QR code est toujours affiché, ou utilisez « Partage Wi-Fi » de Notia Desktop et scannez ce code.")
             else -> L2("The desktop answered with an error (HTTP ${e.code}).", "Le bureau a répondu par une erreur (HTTP ${e.code}).")
         }
-        is java.net.SocketTimeoutException -> L2("The desktop did not answer in time. A firewall may be blocking it: allow Notia on private networks.", "Le bureau n’a pas répondu à temps. Un pare-feu le bloque peut-être : autorisez Notia sur les réseaux privés.")
-        is java.net.ConnectException -> L2("Connection refused. Is the code still showing on the desktop, and are both devices on the same Wi-Fi?", "Connexion refusée. Le code est-il toujours affiché sur le bureau, et les deux appareils sont-ils sur le même Wi-Fi ?")
-        is java.net.UnknownHostException, is java.net.NoRouteToHostException -> L2("The desktop's address cannot be found. Check that both devices are on the same Wi-Fi.", "L’adresse du bureau est introuvable. Vérifiez que les deux appareils sont sur le même Wi-Fi.")
+        is java.net.SocketTimeoutException -> L2("The other device did not answer in time. Check that both are on the same Wi-Fi or hotspot (a firewall may also block it).", "L’autre appareil n’a pas répondu à temps. Vérifiez que les deux sont sur le même Wi-Fi ou point d’accès (un pare-feu peut aussi bloquer).")
+        is java.net.ConnectException -> L2("Connection refused. Is the QR code still showing on the other device, and are both on the same Wi-Fi or hotspot?", "Connexion refusée. Le QR code est-il toujours affiché sur l’autre appareil, et les deux sont-ils sur le même Wi-Fi ou point d’accès ?")
+        is java.net.UnknownHostException, is java.net.NoRouteToHostException -> L2("The other device's address cannot be found. Check that both are on the same Wi-Fi or hotspot.", "L’adresse de l’autre appareil est introuvable. Vérifiez que les deux sont sur le même Wi-Fi ou point d’accès.")
         else -> L2("Could not reach the desktop (${e.message ?: e.javaClass.simpleName}).", "Impossible de joindre le bureau (${e.message ?: e.javaClass.simpleName}).")
     }
 
@@ -221,6 +225,45 @@ object Net {
     } catch (e: Exception) { 0 }
 
     /** Minimal HTTP receiver. onNotes runs on a worker thread; the caller must hop to the main thread. */
+    /**
+     * Phone-to-phone sending: serves the chosen notes once at a secret address (http://ip:port/<token>/notes, the same address style
+     * Notia Desktop uses), which is shown as a QR code. The other phone scans it and pulls the notes; nothing is typed.
+     */
+    class Offer(private val token: String, private val body: ByteArray, private val onServed: () -> Unit) {
+        @Volatile private var running = false
+        private var ss: ServerSocket? = null
+        val port: Int get() = ss?.localPort ?: 0
+
+        fun start(): Boolean {
+            try { ss = ServerSocket(0, 8, InetAddress.getByName("0.0.0.0")) } catch (e: Exception) { return false }
+            running = true
+            Thread { while (running) try { val s = ss!!.accept(); Thread { handle(s) }.start() } catch (e: Exception) { break } }.start()
+            return true
+        }
+
+        fun stop() { running = false; try { ss?.close() } catch (e: Exception) {} }
+
+        private fun handle(s: Socket) {
+            try {
+                s.soTimeout = 10000
+                val ins = s.getInputStream(); val head = ByteArrayOutputStream(); var m = 0
+                while (head.size() < 8192) {
+                    val b = ins.read(); if (b < 0) return
+                    head.write(b)
+                    m = if (b == (if (m % 2 == 0) 13 else 10)) m + 1 else if (b == 13) 1 else 0
+                    if (m == 4) break
+                }
+                val out = s.getOutputStream()
+                val ok = m == 4 && Regex("^GET /$token/notes(\\?\\S*)? HTTP/1\\.[01]\r\n").containsMatchIn(head.toString("ISO-8859-1"))
+                if (!ok) { out.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray()); out.flush(); return }
+                out.write("HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n".toByteArray())
+                out.write(body); out.flush()
+                onServed()
+            } catch (e: Exception) {
+            } finally { try { s.close() } catch (e: Exception) {} }
+        }
+    }
+
     class Server(private val code: String, private val onNotes: (List<IncomingNote>) -> Int, private val onErr: (String) -> Unit) {
         @Volatile private var running = false
         private var ss: ServerSocket? = null

@@ -33,6 +33,15 @@ object Qr {
     }
 }
 
+/** Draws a QR code (ZXing core, pure Java). */
+object QrCode {
+    fun bitmap(text: String, size: Int): android.graphics.Bitmap {
+        val m = com.google.zxing.qrcode.QRCodeWriter().encode(text, com.google.zxing.BarcodeFormat.QR_CODE, size, size, mapOf(com.google.zxing.EncodeHintType.MARGIN to 1))
+        val px = IntArray(size * size) { if (m.get(it % size, it / size)) android.graphics.Color.BLACK else android.graphics.Color.WHITE }
+        return android.graphics.Bitmap.createBitmap(px, size, size, android.graphics.Bitmap.Config.ARGB_8888)
+    }
+}
+
 class VaultEntry(val id: String, var site: String, var user: String, var pass: String)
 
 /**

@@ -45,7 +45,7 @@ The password vault cannot be migrated (the old one used a different secure store
 
 ## Reading, zoom, copy and highlight
 * **PDF:** pinch with two fingers (or double-tap) to zoom, 1x to 5x, always sharp: pages are drawn at screen resolution in the background, a little ahead of your scrolling. Long-press a word to select,
-  drag the two handles to extend, then **Copy** or tap a colour to highlight. "All" selects the page. Scanned PDFs have no text layer to select.
+  drag the two handles to extend, then **Copy** or tap a colour to highlight. "All" selects the page. Scanned PDFs have no text layer, so Notia reads the page with OCR the first time you long-press it.
 * **EPUB / MOBI / DOCX / TXT:** pinching changes the text size and reflows the page; the size is remembered. Select text for Copy or a colour.
 * **CBZ comics:** pages are shown top to bottom; pinching widens the pages, drag to pan.
 * Highlights are saved per book (Contents panel → Highlights).
@@ -57,6 +57,16 @@ The password vault cannot be migrated (the old one used a different secure store
 * PDF text selection is read by PDFBox, which adds a few MB to the APK.
 
 ## Changelog
+### 1.2.0
+* **Gemini in every book and scan:** a see-through glass button at the edge of the reader opens a chat with Google Gemini about the book you are reading (PDF, EPUB, MOBI, DOCX, TXT, scanned documents). First time, paste your own free API key from Google AI Studio (stored encrypted with the Android Keystore, sent only to Google). Gemini 3.5 Flash is asked for first; if it is missing, busy or out of free quota, the newest Flash model your key can use takes over (a model can also be typed in Settings → Gemini). Answers stream in with real formatting (bold, headings, bullets), shortcuts summarize the book, the chapter you are in, or the key points, and **Export to Notes** (also offered automatically after a summary) saves the answer as a new note, ready to share as PDF or Word. The conversation is kept on the phone, one chat per book (trash icon to clear it). Scanned documents are read with OCR first.
+* **OCR (text from scans):** Scan → Extract the text, or the document button in a PDF reader for any page. It uses Google ML Kit through Google Play services: no account, no key. The recognition model is downloaded once by Play services over the internet, then pages are read on the phone. Scanned PDFs can now also be selected, copied and highlighted.
+* **Stylus:** an active stylus (S Pen and similar) draws on PDFs, ebooks, scanned documents and on pictures in notes; fingers keep scrolling. Pen bar: 4 colours, a highlighter, 3 sizes, eraser (or the pen's button or eraser end) and undo. Ebook ink follows the text when you change the text size. In notes the pen writes on pictures and scanned pages, and **Handwriting page** adds a blank ruled page; the writing is merged into the picture a few seconds after the pen lifts.
+* **Scans:** "Scanned by Notia" on the bottom right of every page; up to **100 pages** (was 30); every scan is saved straight into **Documents/Notia** on the phone (Android 9 and older ask for storage permission once); "Open" adds the scan to the library to read, annotate and ask Gemini.
+* **Library:** books and reading time no longer vanish. The library file is written with fsync and a rolling backup, a damaged or missing file falls back to the backup instead of starting empty, a missing state file is no longer mistaken for a fresh install, books whose list entry was lost are put back from their files, books whose file is missing stay listed (marked) instead of being purged, and total reading time is kept even when a book is removed.
+* **Phone-to-phone transfer:** the sender taps **Show QR code to send**, the receiver taps **Scan a QR code**; same Wi-Fi, or one phone on the other's hotspot. Hotspot and mobile-data interfaces are told apart, so the right address is shown.
+* DOCX books open and highlight like every other format (select text, pick a colour).
+* Faster: book text and OCR results are cached, backups are throttled, notes are not re-encoded unless you draw on them.
+
 ### 1.1.2
 * **Scan to PDF (Notes → scan icon):** the Google document scanner (automatic page detection, crop, perspective fix, filters, several pages) turns paper into one PDF, like Notes on iPhone. Share it, save it to the phone, or keep the pages as a note. Pages are stored at about 200 dpi JPEG, a few hundred KB each. Without Google Play services the app offers to build the PDF from gallery photos instead. The same scanner is in the editor's tools ("Scan pages") and inserts the pages into the current note.
 * **Exports are small:** PDF export is a new writer (built-in PDF fonts, nothing embedded; pictures downscaled to about 150 dpi JPEG; text stays selectable). A note with a few lines is about 3 KB and one with a photo a few hundred KB, instead of 6 MB or more (Android's PdfDocument embedded whole system fonts and stored pictures uncompressed). DOCX pictures are now shrunk to 1100 px JPEG too. Text outside the Latin set (Chinese, Arabic, emoji ...) is drawn as small pictures in the PDF.

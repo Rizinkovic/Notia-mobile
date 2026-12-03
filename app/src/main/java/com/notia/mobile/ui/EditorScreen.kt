@@ -24,6 +24,7 @@ import com.notia.mobile.MainActivity
 import com.notia.mobile.R
 import com.notia.mobile.core.MathError
 import com.notia.mobile.core.Note
+import com.notia.mobile.core.Pen
 import com.notia.mobile.core.Store
 import com.notia.mobile.core.chartImg
 import com.notia.mobile.core.esc
@@ -54,6 +55,8 @@ class EditorScreen(private val a: MainActivity, private val id: String) : Screen
     private val web = WebView(a)
     private val meta = a.text("", 11f, Th.sub)
     private val chips = a.hbox()
+    private val penBar = PenBar(a) { js("penUndo()") }
+    private var penDown = false
     private var chars = note?.text?.length ?: 0
     private var done = false
     private val title = a.field(L("Title", "Titre")).apply {
@@ -69,6 +72,7 @@ class EditorScreen(private val a: MainActivity, private val id: String) : Screen
         }) }
         @JavascriptInterface fun change(html: String, count: Int) { a.post(Runnable { onText(html, count) }) }
         @JavascriptInterface fun image(pct: Int) { a.post(Runnable { imageSheet(pct) }) }
+        @JavascriptInterface fun noPad() { a.post(Runnable { a.toast(L("Pen mode writes on pictures and scanned pages. Tap “Handwriting page” in the tools to add a blank page to write on.", "Le mode stylo écrit sur les images et les pages scannées. Touchez « Page manuscrite » dans les outils pour ajouter une page vierge.")) }) }
         @JavascriptInterface fun noImage() { a.post(Runnable { a.toast(L("Tap a picture in the note to select it, then drag its round handle or use this button.", "Touchez une image de la note pour la sélectionner, puis faites glisser sa poignée ronde ou utilisez ce bouton.")) }) }
     }
 
@@ -87,7 +91,7 @@ class EditorScreen(private val a: MainActivity, private val id: String) : Screen
 
     /** Pulls the freshest HTML out of the page, then continues. */
     private fun sync(next: () -> Unit) {
-        web.evaluateJavascript("(function(){return ed.innerHTML})()") { v ->
+        web.evaluateJavascript("(function(){bake();return ed.innerHTML})()") { v ->
             try { (JSONTokener(v).nextValue() as? String)?.let { h -> note?.let { n -> if (n.html != h) { n.html = h; Store.touch(n) } } } } catch (e: Exception) {}
             next()
         }
@@ -121,7 +125,32 @@ class EditorScreen(private val a: MainActivity, private val id: String) : Screen
         web.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest) = true
         }
+        // pen mode (pen bar open): the stylus draws on pictures and scanned pages; fingers keep scrolling and editing as usual
+        val density = a.resources.displayMetrics.density
+        fun cssPx(v: Float) = Math.round(v / density * 10) / 10.0
+        web.setOnTouchListener { _, ev ->
+            val tool = ev.getToolType(0)
+            val stylus = tool == android.view.MotionEvent.TOOL_TYPE_STYLUS || tool == android.view.MotionEvent.TOOL_TYPE_ERASER
+            if (penDown || (stylus && penBar.view.visibility == View.VISIBLE)) {
+                when (ev.actionMasked) {
+                    android.view.MotionEvent.ACTION_DOWN -> {
+                        penDown = true
+                        val er = Pen.eraser || tool == android.view.MotionEvent.TOOL_TYPE_ERASER || (ev.buttonState and android.view.MotionEvent.BUTTON_STYLUS_PRIMARY) != 0
+                        js("pb(${cssPx(ev.x)},${cssPx(ev.y)},'${Pen.css()}',${Pen.width},${Pen.highlighter},$er)")
+                    }
+                    android.view.MotionEvent.ACTION_MOVE -> {
+                        val sb = StringBuilder("[")
+                        for (i in 0 until ev.historySize) sb.append(cssPx(ev.getHistoricalX(i))).append(',').append(cssPx(ev.getHistoricalY(i))).append(',')
+                        sb.append(cssPx(ev.x)).append(',').append(cssPx(ev.y)).append(']')
+                        js("pm($sb)")
+                    }
+                    android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> { penDown = false; js("pe()") }
+                }
+                true
+            } else false
+        }
         root.put(web, MATCH, 0, 1f)
+        root.put(penBar.view, WRAP, WRAP, 0f, 12, 4, 12, 4).also { (it.layoutParams as LinearLayout.LayoutParams).gravity = Gravity.CENTER_HORIZONTAL }
         root.put(meta, MATCH, WRAP, 0f, 20, 4, 20, 6)
         updateMeta()
 
@@ -151,6 +180,11 @@ class EditorScreen(private val a: MainActivity, private val id: String) : Screen
                 tIcon(R.drawable.ic_justify, L("Justify", "Justifier"), Th.accent) { js("cmd('justifyFull')") },
                 tIcon(R.drawable.ic_scan, L("Scan pages", "Scanner des pages"), Th.accent) { scanIntoNote() },
                 tIcon(R.drawable.ic_resize, L("Resize picture", "Redimensionner l’image"), Th.accent) { js("imgPick()") },
+            ))
+            put(cells(
+                tIcon(R.drawable.ic_ink, L("Pen (stylus)", "Stylo (stylet)"), Th.accent) { penBar.toggle() },
+                tIcon(R.drawable.ic_doc, L("Handwriting page", "Page manuscrite"), Th.accent) { addPad() },
+                View(a), View(a), View(a), View(a),
             ))
             put(View(a).apply { setBackgroundColor(Th.line) }, MATCH, 1, 0f, 8, 4, 8, 4)
         }
@@ -270,6 +304,13 @@ class EditorScreen(private val a: MainActivity, private val id: String) : Screen
         }
     }
 
+    /** A blank ruled page (a picture) to write on with the stylus; turns the pen on. */
+    private fun addPad() {
+        js("ins('<div><img src=\"' + pad() + '\" style=\"width:100%;height:auto;border-radius:8px\"/></div><div><br></div>')")
+        penBar.show()
+        a.toast(L("Write with your stylus on the page. Your writing is merged into the picture a few seconds after you lift the pen.", "Écrivez avec votre stylet sur la page. L’écriture est fusionnée dans l’image quelques secondes après avoir levé le stylet."))
+    }
+
     /** Size, alignment and delete for the selected picture; the page updates live while the slider moves. */
     private fun imageSheet(start: Int) {
         val s = Sheet(a, L("Picture size", "Taille de l’image"))
@@ -313,7 +354,7 @@ class EditorScreen(private val a: MainActivity, private val id: String) : Screen
             a.toast(L("Adding pages…", "Ajout des pages…"))
             Thread {
                 val sb = StringBuilder()
-                for (u in uris) try { sb.append("<img src=\"").append(imageDataUri(a, u)).append("\" style=\"width:100%;height:auto;border-radius:8px\"/><div><br></div>") } catch (e: Throwable) {}
+                for (u in uris) try { sb.append("<img src=\"").append(imageDataUri(a, u, true)).append("\" style=\"width:100%;height:auto;border-radius:8px\"/><div><br></div>") } catch (e: Throwable) {}
                 a.post(Runnable { if (sb.isEmpty()) a.toast(L("Could not read the scanned pages.", "Impossible de lire les pages scannées.")) else ins(sb.toString()) })
             }.start()
         }
@@ -446,7 +487,7 @@ class EditorScreen(private val a: MainActivity, private val id: String) : Screen
 }
 
 /** Reads an image, fixes its rotation, shrinks it (max 1280px) and returns a data: URI. */
-fun imageDataUri(a: MainActivity, uri: Uri): String {
+fun imageDataUri(a: MainActivity, uri: Uri, sign: Boolean = false): String {
     val cr = a.contentResolver
     val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     cr.openInputStream(uri)!!.use { BitmapFactory.decodeStream(it, null, o) }
@@ -455,6 +496,7 @@ fun imageDataUri(a: MainActivity, uri: Uri): String {
     val rot = try { cr.openInputStream(uri)!!.use { android.media.ExifInterface(it).getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION, 1) } } catch (e: Exception) { 1 }
     val deg = when (rot) { 6 -> 90f; 3 -> 180f; 8 -> 270f; else -> 0f }
     if (deg != 0f) bmp = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, Matrix().apply { postRotate(deg) }, true)
+    if (sign) bmp = com.notia.mobile.doc.Images.sign(bmp)
     val alpha = bmp.hasAlpha()
     val bos = ByteArrayOutputStream()
     bmp.compress(if (alpha) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG, 78, bos)

@@ -12,7 +12,7 @@ import com.notia.mobile.MainActivity
  * perspective fix, clean-up filters, several pages). It needs no camera permission; the pictures stay on the phone.
  */
 object Scanner {
-    const val MAX_PAGES = 30
+    const val MAX_PAGES = 100
 
     /** [onPages] gets the page pictures in order (empty when the user cancelled); [onFail] is called when the scanner cannot start. */
     fun scan(a: MainActivity, onPages: (List<Uri>) -> Unit, onFail: (String) -> Unit) {
