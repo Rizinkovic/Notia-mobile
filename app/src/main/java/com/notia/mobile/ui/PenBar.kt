@@ -56,7 +56,7 @@ class PenBar(private val a: MainActivity, private val onUndo: () -> Unit) {
     }
 }
 
-/** Creating notes from text (OCR results, Gemini summaries). */
+/** Creating notes from text (OCR results, AI summaries). */
 object NoteMaker {
     fun htmlOfText(t: String): String = t.trim().split("\n").joinToString("") { if (it.isBlank()) "<div><br></div>" else "<div>${esc(it)}</div>" }
 

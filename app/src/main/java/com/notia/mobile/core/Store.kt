@@ -49,7 +49,7 @@ object Store {
     var textZoom = 1.0f          // ebook reader text size factor (pinch or +/- buttons), 1.0 = default
     var toolsAll = false         // editor toolbar: false = basics only, true = every tool
     var notifAsked = false       // the first-launch notification prompt was shown
-    var aiModel = ""             // Gemini model the user picked (empty = automatic)
+    var aiModel = ""             // AI model the user picked (empty = automatic)
     var lastOpen = 0L            // when the app was last used (drives the "come back" nudges)
     @Volatile var loaded = false
     private val listeners = ArrayList<() -> Unit>()

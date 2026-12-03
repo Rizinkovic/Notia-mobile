@@ -62,7 +62,7 @@ object ScanFlow {
         s.body.put(a.text(pages.size.toString() + L(" page(s)  •  PDF  •  ", " page(s)  •  PDF  •  ") + fileSize(f.length()), 14f, Th.sub), MATCH, WRAP, 0f, 0, 0, 0, 4)
         s.body.put(a.text(if (saved != null) L("Saved in $saved/${f.name}", "Enregistré dans $saved/${f.name}") else L("Could not save it to the Notia folder. Use “Save a copy” below.", "Impossible de l’enregistrer dans le dossier Notia. Utilisez « Enregistrer une copie » ci-dessous."),
             12.5f, if (saved != null) Th.accent else Th.danger).apply { setLineSpacing(0f, 1.15f) }, MATCH, WRAP, 0f, 0, 0, 0, 14)
-        s.row(R.drawable.ic_book, L("Open to read, write on it and ask Gemini", "Ouvrir pour lire, annoter et interroger Gemini")) { openInLibrary(a, f) }
+        s.row(R.drawable.ic_book, L("Open to read, write on it and ask the AI", "Ouvrir pour lire, annoter et interroger l’IA")) { openInLibrary(a, f) }
         s.row(R.drawable.ic_doc, L("Extract the text (OCR)", "Extraire le texte (OCR)")) { ocr(a, pages, f.nameWithoutExtension) }
         s.row(R.drawable.ic_share, L("Share PDF", "Partager le PDF")) { Exporter.shareFile(a, f, Exporter.MIME_PDF) }
         s.row(R.drawable.ic_scan, L("Save a copy elsewhere", "Enregistrer une copie ailleurs")) { save(a, f) }
@@ -80,7 +80,7 @@ object ScanFlow {
         }
     }
 
-    /** Adds the scan to the library and opens it, so it can be read, annotated with a stylus, highlighted and put to Gemini. */
+    /** Adds the scan to the library and opens it, so it can be read, annotated with a stylus, highlighted and put to the AI. */
     private fun openInLibrary(a: MainActivity, f: File) {
         if (Store.books.size >= Library.MAX_BOOKS) { a.toast(L("Library is full (10 books max). Remove one first.", "Bibliothèque pleine (10 livres max). Retirez-en un d’abord.")); return }
         Thread {

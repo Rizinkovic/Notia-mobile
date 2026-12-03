@@ -74,10 +74,11 @@ class ReaderScreen(private val a: MainActivity, bookId: String) : Screen() {
     init {
         val b = book
         val col = a.vbox()
-        col.put(a.pageHeader({ a.pop() }, a.vbox {
+        val hdr = a.pageHeader({ a.pop() }, a.vbox {
             put(a.text(b?.title ?: "", 16f, Th.ink, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
             put(stats, MATCH, WRAP, 0f, 0, 3, 0, 0)
-        }))
+        })
+        col.put(hdr)
         col.put(content, MATCH, 0, 1f)
         root.addView(col, FrameLayout.LayoutParams(MATCH, MATCH))
 
@@ -115,15 +116,18 @@ class ReaderScreen(private val a: MainActivity, bookId: String) : Screen() {
         root.addView(selBar, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).also { it.bottomMargin = a.dp(92) })
         root.addView(penBar.view, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).also { it.bottomMargin = a.dp(92) })
 
-        // the Gemini button: a small see-through glass disc floating at the edge of every book
+        // the AI button: a glass pill at the top left of the page, under the header
         if (b != null) {
-            val gem = FrameLayout(a).apply {
-                background = a.glass(26f); elevation = a.dpf(8f); contentDescription = L("Ask Gemini about this book", "Interroger Gemini sur ce livre")
-                alpha = 0.92f; isClickable = true
-                addView(a.icon(R.drawable.ic_gemini, 0xFF4E8CFF.toInt(), 24), FrameLayout.LayoutParams(a.dp(24), a.dp(24), Gravity.CENTER))
+            val ai = a.hbox {
+                background = a.glass(22f); elevation = a.dpf(8f); gravity = Gravity.CENTER_VERTICAL
+                setPadding(a.dp(12), a.dp(8), a.dp(15), a.dp(8)); isClickable = true; alpha = 0f
+                contentDescription = L("Ask the AI about this book", "Interroger l’IA sur ce livre")
+                put(a.icon(R.drawable.ic_ai, 0xFF5B8CFF.toInt(), 18), a.dp(18), a.dp(18), 0f, 0, 0, 7, 0)
+                put(a.text(L("Ask AI", "IA"), 14f, Th.ink, true))
                 setOnClickListener { clearSelection(); a.push(AiChatScreen(a, b.id, pct)) }
             }
-            root.addView(gem, FrameLayout.LayoutParams(a.dp(52), a.dp(52), Gravity.BOTTOM or Gravity.END).also { it.bottomMargin = a.dp(96); it.rightMargin = a.dp(14) })
+            root.addView(ai, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.START).also { it.leftMargin = a.dp(16); it.topMargin = a.dp(72) })
+            hdr.post { (ai.layoutParams as FrameLayout.LayoutParams).topMargin = hdr.height + a.dp(8); ai.requestLayout(); ai.animate().alpha(1f).setDuration(350).start() }
         }
         updateStats()
         if (b == null) message(L("This book is no longer in the library.", "Ce livre n’est plus dans la bibliothèque."), false) else open(b)

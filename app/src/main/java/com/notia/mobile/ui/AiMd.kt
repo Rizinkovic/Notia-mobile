@@ -13,7 +13,7 @@ import android.text.style.StyleSpan
 import android.text.style.TypefaceSpan
 
 /**
- * Gemini answers are Markdown. This turns them into styled text for a chat bubble: real bold and italic (never the raw asterisks),
+ * AI answers are Markdown. This turns them into styled text for a chat bubble: real bold and italic (never the raw asterisks),
  * headings, bullets and numbers with hanging indents, quotes, code and simple tables. It also copes with half-finished text,
  * so an answer can be shown while it is still streaming in.
  */
