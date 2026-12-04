@@ -18,6 +18,8 @@ object Groq {
     const val KEYS_URL = "https://console.groq.com/keys"
     /** Models tried in this order (each has its own free quota). Any other chat model the key lists is used after them. */
     val PREFERRED = listOf("openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b", "llama-3.3-70b-versatile", "llama-3.1-8b-instant")
+    /** Models that can look at a picture (tried only when a picture carries no readable text, e.g. a diagram or handwriting). */
+    val VISION = listOf("meta-llama/llama-4-scout-17b-16e-instruct", "meta-llama/llama-4-maverick-17b-128e-instruct")
     private val NOT_CHAT = listOf("whisper", "orpheus", "guard", "safeguard", "tts", "embed", "compound", "distil")
     private var found: List<String>? = null
     /** Test hooks (a local fake server and a key that skips the Keystore). Null in the app. */
@@ -28,7 +30,11 @@ object Groq {
     /** [retryAfter] is the wait in seconds Groq asked for (rate limits), 0 when unknown. */
     class ApiError(val code: Int, val api: String, val retryAfter: Int = 0) : Exception(api)
 
-    fun hasKey(ctx: Context): Boolean { try { java.io.File(ctx.filesDir, "secret_gemini.bin").delete() } catch (e: Exception) {}; return Secret.has(ctx, "groq") }
+    private var cleaned = false
+    fun hasKey(ctx: Context): Boolean {
+        if (!cleaned) { cleaned = true; try { java.io.File(ctx.filesDir, "secret_gemini.bin").delete() } catch (e: Exception) {} }   // the key of the old Gemini build, once
+        return Secret.has(ctx, "groq")
+    }
     fun saveKey(ctx: Context, key: String): Boolean { found = null; return Secret.put(ctx, "groq", key.trim()) }
     fun removeKey(ctx: Context) { Secret.clear(ctx, "groq"); found = null }
     fun refresh() { found = null }
@@ -38,7 +44,7 @@ object Groq {
         val c = URL(url).openConnection() as HttpURLConnection
         c.requestMethod = method; c.connectTimeout = 15000; c.readTimeout = readMs
         c.setRequestProperty("Authorization", "Bearer $key")
-        c.setRequestProperty("User-Agent", "NotiaMobile/1.2.1")
+        c.setRequestProperty("User-Agent", "NotiaMobile/" + com.notia.mobile.BuildConfig.VERSION_NAME)
         c.setRequestProperty("Accept", if (method == "POST") "text/event-stream" else "application/json")
         return c
     }
@@ -77,16 +83,24 @@ object Groq {
         return t.trimStart()
     }
 
-    private fun extras(model: String) = when {
-        model.startsWith("openai/gpt-oss") -> JSONObject().put("reasoning_effort", "low")
+    private fun extras(model: String, effort: String) = when {
+        model.startsWith("openai/gpt-oss") -> JSONObject().put("reasoning_effort", effort)
         model.startsWith("qwen") -> JSONObject().put("reasoning_format", "hidden")
         else -> JSONObject()
     }
 
-    private fun one(ctx: Context, model: String, messages: List<Pair<String, String>>, maxTokens: Int, withExtras: Boolean, onText: (String) -> Unit): String {
-        val body = JSONObject().put("model", model).put("stream", true).put("temperature", 0.3).put("max_completion_tokens", maxTokens)
-            .put("messages", JSONArray().also { a -> messages.forEach { (r, t) -> a.put(JSONObject().put("role", r).put("content", t)) } })
-        if (withExtras) extras(model).let { e -> for (k in e.keys()) body.put(k, e.get(k)) }
+    private fun one(ctx: Context, model: String, messages: List<Pair<String, String>>, maxTokens: Int, withExtras: Boolean, effort: String, cancelled: () -> Boolean, image: String?, onText: (String) -> Unit): String {
+        val body = JSONObject().put("model", model).put("stream", true).put("temperature", 0.25).put("max_completion_tokens", maxTokens)
+            .put("messages", JSONArray().also { a ->
+                messages.forEachIndexed { i, (r, t) ->
+                    // a picture rides on the last user message
+                    val content: Any = if (image != null && i == messages.size - 1 && r == "user")
+                        JSONArray().put(JSONObject().put("type", "text").put("text", t)).put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", image)))
+                    else t
+                    a.put(JSONObject().put("role", r).put("content", content))
+                }
+            })
+        if (withExtras) extras(model, effort).let { e -> for (k in e.keys()) body.put(k, e.get(k)) }
         val c = open(ctx, base() + "/chat/completions", "POST", 90000)
         try {
             c.doOutput = true; c.setRequestProperty("Content-Type", "application/json; charset=utf-8")
@@ -96,6 +110,7 @@ object Groq {
             val raw = StringBuilder()
             c.inputStream.bufferedReader(Charsets.UTF_8).use { r ->
                 while (true) {
+                    if (cancelled()) break                       // "Stop": keep what has arrived
                     val line = r.readLine() ?: break
                     if (!line.startsWith("data:")) continue
                     val j = line.substring(5).trim(); if (j.isEmpty()) continue
@@ -107,7 +122,7 @@ object Groq {
                 }
             }
             val out = clean(raw.toString()).trim()
-            if (out.isEmpty()) throw ApiError(0, "empty answer")
+            if (out.isEmpty()) throw ApiError(if (cancelled()) -1 else 0, if (cancelled()) "stopped" else "empty answer")
             return out
         } finally { c.disconnect() }
     }
@@ -117,14 +132,14 @@ object Groq {
      * seconds left); a model that is missing, busy or out of free quota hands over to the next one. A request that is too large (413) is
      * thrown to the caller, which sends fewer excerpts.
      */
-    fun stream(ctx: Context, messages: List<Pair<String, String>>, maxTokens: Int, cancelled: () -> Boolean, onWait: (Int) -> Unit, onText: (String) -> Unit, model: String = Store.aiModel): String {
+    fun stream(ctx: Context, messages: List<Pair<String, String>>, maxTokens: Int, cancelled: () -> Boolean, onWait: (Int) -> Unit, onText: (String) -> Unit, model: String = Store.aiModel, effort: String = "low", image: String? = null): String {
         val picked = model.trim()
-        val tries = if (picked.isNotEmpty()) listOf(picked) else try { models(ctx).take(4) } catch (e: ApiError) { if (e.code == 401 || e.code == 403) throw e else PREFERRED.take(3) } catch (e: java.io.IOException) { PREFERRED.take(3) }
+        val tries = if (image != null) VISION else if (picked.isNotEmpty()) listOf(picked) else try { models(ctx).take(4) } catch (e: ApiError) { if (e.code == 401 || e.code == 403) throw e else PREFERRED.take(3) } catch (e: java.io.IOException) { PREFERRED.take(3) }
         var last: ApiError? = null
         for (m in tries) {
             var waits = 0; var extras = true
             while (true) {
-                try { return one(ctx, m, messages, maxTokens, extras, onText) }
+                try { return one(ctx, m, messages, maxTokens, extras, effort, cancelled, image, onText) }
                 catch (e: ApiError) {
                     last = e
                     if (e.code == 400 && extras && e.api.contains("reason", true)) { extras = false; continue }

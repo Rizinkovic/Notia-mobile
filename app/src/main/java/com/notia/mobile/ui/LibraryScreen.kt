@@ -149,6 +149,7 @@ class LibraryScreen(private val a: MainActivity) : Screen() {
             val au = Library.author(a, b)
             a.post(Runnable { authorView.text = au.ifEmpty { unknown }; Store.saveLib() })
         }.start()
+        if (b.kind != "cbz") s.body.put(a.pill(L("Translate this book", "Traduire ce livre")) { s.dismiss(); a.push(TranslateScreen(a, null, b)) }, MATCH, WRAP, 0f, 0, 4, 0, 8)
         s.body.put(a.pill(L("Close", "Fermer"), false) { s.dismiss() }, MATCH, WRAP, 0f, 0, 4, 0, 8)
         s.body.put(a.pill(L("Remove from library", "Retirer de la bibliothèque"), false, true) { s.dismiss(); remove(b) })
         s.show()

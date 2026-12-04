@@ -15,7 +15,7 @@ body.cm{touch-action:pan-x pan-y;overflow-x:auto}
 #msg{padding:40px 22px;color:%SUB%;font:16px sans-serif}
 </style></head><body><div id="doc"><div id="msg">%LOADING%</div></div>
 <script nonce="%NONCE%">
-var doc=document.getElementById('doc'),start=parseFloat(new URLSearchParams(location.search).get('p'))||0,touched=false,secs={},comic=%COMIC%,Z=comic?1:(parseFloat('%ZOOM%')||1);
+var Q=new URLSearchParams(location.search),A=parseInt(Q.get('a')),O=parseFloat(Q.get('o'))||0,doc=document.getElementById('doc'),start=parseFloat(Q.get('p'))||0,touched=false,secs={},comic=%COMIC%,Z=comic?1:(parseFloat('%ZOOM%')||1);
 if(comic){doc.className='comic';document.body.className='cm'}else doc.style.fontSize=(18*Z)+'px';
 function clean(h){var d=new DOMParser().parseFromString(h,'text/html');
   d.querySelectorAll('script,style,link,meta,iframe,object,embed,form,base,title,audio,video').forEach(function(n){n.remove()});
@@ -24,13 +24,18 @@ function clean(h){var d=new DOMParser().parseFromString(h,'text/html');
   return d.body.innerHTML}
 function room(){return Math.max(1,document.documentElement.scrollHeight-innerHeight)}
 function pct(){return Math.min(1,Math.max(0,scrollY/room()))}
+var ANC='p,h1,h2,h3,h4,h5,h6,li,pre,blockquote,td,img';
+function anchor(){var els=doc.querySelectorAll(ANC),y=scrollY+4,lo=0,hi=els.length-1,r=-1;
+  while(lo<=hi){var m=(lo+hi)>>1,b=els[m].getBoundingClientRect();if(b.bottom+scrollY>y){r=m;hi=m-1}else lo=m+1}
+  if(r<0)return null;var b=els[r].getBoundingClientRect();return [r,Math.max(0,Math.min(1,(y-(b.top+scrollY))/Math.max(1,b.height)))]}
+function place(){var els=A>=0?doc.querySelectorAll(ANC):[];if(A>=0&&els[A]){var b=els[A].getBoundingClientRect();scrollTo(0,Math.max(0,b.top+scrollY+O*b.height-4))}else scrollTo(0,start*room())}
 var zt0;
 function setZ(z){var p=pct();Z=Math.max(comic?1:.6,Math.min(comic?4:3,z));if(comic)doc.style.setProperty('--iz',Z);else doc.style.fontSize=(18*Z)+'px';scrollTo(0,p*room());if(!comic){clearTimeout(zt0);zt0=setTimeout(function(){Notia.zoom(Z)},300)}drawInk()}
 window.zoomMul=function(f){touched=true;setZ(Z*f)};
 addEventListener('touchstart',function(){touched=true},{passive:true});
 var st;document.addEventListener('selectionchange',function(){clearTimeout(st);st=setTimeout(function(){var s=getSelection();Notia.sel(s&&!s.isCollapsed?s.toString().slice(0,20000):'')},200)});
 window.clearSel=function(){var s=getSelection();if(s)s.removeAllRanges()};
-var tm,raf=0;addEventListener('scroll',function(){clearTimeout(tm);tm=setTimeout(function(){Notia.progress(pct())},200);if(inkS.length&&!raf)raf=requestAnimationFrame(function(){raf=0;drawInk()})});
+var tm,raf=0;addEventListener('scroll',function(){clearTimeout(tm);tm=setTimeout(function(){Notia.progress(pct());var an=anchor();if(an)Notia.anchor(an[0],an[1])},200);if(inkS.length&&!raf)raf=requestAnimationFrame(function(){raf=0;drawInk()})});
 window.jump=function(p){touched=true;scrollTo(0,Math.max(0,Math.min(1,p))*room())};
 function norm(){var w=document.createTreeWalker(doc,NodeFilter.SHOW_TEXT),s='',map=[],n,last=true;
   while(n=w.nextNode()){var v=n.nodeValue;for(var i=0;i<v.length;i++){var c=v[i],sp=/\s/.test(c);if(sp){if(last)continue;s+=' ';map.push([n,i]);last=true}else{s+=c;map.push([n,i]);last=false}}}
@@ -91,6 +96,6 @@ doc.addEventListener('click',function(e){var a=e.target.closest&&e.target.closes
 fetch('/content.html').then(function(r){if(!r.ok)throw 0;return r.text()}).then(function(h){
   doc.innerHTML=clean(h);doc.querySelectorAll('section[data-p]').forEach(function(s){secs[s.getAttribute('data-p').toLowerCase()]=s});
   Notia.loaded();
-  [0,350,1800].forEach(function(ms,i){setTimeout(function(){if(!touched)scrollTo(0,start*room())},ms)})
+  [0,350,1800].forEach(function(ms,i){setTimeout(function(){if(!touched)place()},ms)})
 }).catch(function(){Notia.error()});
 </script></body></html>

@@ -231,6 +231,18 @@ class MainActivity : Activity(), MainActivityLike {
         requestPermissions(arrayOf(android.Manifest.permission.WRITE_EXTERNAL_STORAGE), 22)
     }
 
+    /** Camera for Notia Lens. */
+    fun requestCamera(cb: (Boolean) -> Unit) {
+        if (checkSelfPermission(android.Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) { cb(true); return }
+        permCb = cb; requestPermissions(arrayOf(android.Manifest.permission.CAMERA), 23)
+    }
+
+    /** Microphone for dictation. */
+    fun requestMic(cb: (Boolean) -> Unit) {
+        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) { cb(true); return }
+        permCb = cb; requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 24)
+    }
+
     override fun requestNotifPermission(cb: (Boolean) -> Unit) {
         if (Build.VERSION.SDK_INT < 33) { cb(true); return }
         permCb = cb
@@ -240,16 +252,18 @@ class MainActivity : Activity(), MainActivityLike {
     @Deprecated("framework callback")
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == 21 || requestCode == 22) { val cb = permCb; permCb = null; cb?.invoke(grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) }
+        if (requestCode in 21..24) { val cb = permCb; permCb = null; cb?.invoke(grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) }
     }
 
     override fun onResume() {
         super.onResume(); resumed = true
+        stack.lastOrNull()?.onAppResume()
         if (Store.loaded) { Store.lastOpen = System.currentTimeMillis(); Reminders.scheduleAll(this) }
     }
 
     override fun onPause() {
         resumed = false
+        stack.lastOrNull()?.onAppPause()
         if (Store.loaded) {
             // remember when the app was last used: the "come back" reminder counts days from here
             Store.lastOpen = System.currentTimeMillis(); Store.saveState(); Store.flush()

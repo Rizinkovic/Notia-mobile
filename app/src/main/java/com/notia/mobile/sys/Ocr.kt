@@ -27,6 +27,28 @@ object Ocr {
     /** Blocking: call from a worker thread. */
     fun text(bmp: Bitmap): String = recognise(bmp).text.trim()
 
+    /** One recognised line of text and its box as fractions of the picture. [block] numbers the paragraph it belongs to. */
+    class Line(val text: String, val l: Float, val t: Float, val r: Float, val b: Float, val block: Int)
+
+    /** Lines in reading order with their boxes (Notia Lens). Blocking. */
+    fun lines(bmp: Bitmap): List<Line> {
+        val tx = recognise(bmp); val w = bmp.width.toFloat(); val h = bmp.height.toFloat()
+        val out = ArrayList<Line>()
+        for ((bi, b) in tx.textBlocks.withIndex()) for (l in b.lines) {
+            val r = l.boundingBox ?: continue
+            if (l.text.isBlank()) continue
+            out.add(Line(l.text, (r.left / w).coerceIn(0f, 1f), (r.top / h).coerceIn(0f, 1f), (r.right / w).coerceIn(0f, 1f), (r.bottom / h).coerceIn(0f, 1f), bi))
+        }
+        return out
+    }
+
+    /** Lines joined back into text: a new line for each line of the picture, a blank line between paragraphs. */
+    fun join(ls: List<Line>): String {
+        val sb = StringBuilder(); var last = -1
+        for (l in ls) { if (sb.isNotEmpty()) sb.append(if (l.block != last) "\n\n" else "\n"); sb.append(l.text); last = l.block }
+        return sb.toString()
+    }
+
     /** Words with their boxes as fractions of the picture, in reading order; the first word of every line is flagged. */
     fun words(bmp: Bitmap): List<PdfWord> {
         val t = recognise(bmp); val w = bmp.width.toFloat(); val h = bmp.height.toFloat()

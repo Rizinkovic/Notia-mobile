@@ -20,7 +20,7 @@ android {
         minSdk = 24
         targetSdk = 34
         versionCode = 100 + (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1)
-        versionName = "1.2.1"
+        versionName = "1.2.2"
         resourceConfigurations += listOf("en", "fr")
     }
 
@@ -69,6 +69,7 @@ dependencies {
     implementation("com.tom-roush:pdfbox-android:2.0.27.0")
     // Text recognition (OCR) through Google Play services: no account, no key; the model is downloaded by Play services.
     implementation("com.google.android.gms:play-services-mlkit-text-recognition:19.0.1")
+    implementation("com.google.mlkit:translate:17.0.3")          // on-device translation, French <-> English and more
     // QR code drawing for phone-to-phone transfer (pure Java, a few hundred KB).
     implementation("com.google.zxing:core:3.5.3")
 }

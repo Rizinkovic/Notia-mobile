@@ -27,9 +27,13 @@ import com.notia.mobile.sys.Reminders
 /** Hosts the five main screens and the floating pill navigation. */
 class Tabs(private val a: MainActivity, start: Int) : Screen() {
     private val vault = VaultScreen(a)
-    private val screens: List<Screen> = listOf(NotesScreen(a), LibraryScreen(a), TasksScreen(a), vault, SettingsScreen(a))
-    private val icons = intArrayOf(R.drawable.ic_doc, R.drawable.ic_book, R.drawable.ic_box_on, R.drawable.ic_lock, R.drawable.ic_settings)
-    private val names get() = listOf(L("Notes", "Notes"), L("Library", "Bibliothèque"), L("Tasks", "Tâches"), L("Vault", "Coffre"), L("Settings", "Réglages"))
+    private val withAi = Store.aiTab
+    private val screens: List<Screen> = listOfNotNull(NotesScreen(a), LibraryScreen(a), if (withAi) AiHomeScreen(a) else null, TasksScreen(a), vault, SettingsScreen(a))
+    private val icons = listOfNotNull(R.drawable.ic_doc, R.drawable.ic_book, if (withAi) R.drawable.ic_ai else null, R.drawable.ic_box_on, R.drawable.ic_lock, R.drawable.ic_settings)
+    private val names get() = listOfNotNull(L("Notes", "Notes"), L("Library", "Bibliothèque"), if (withAi) L("AI", "IA") else null, L("Tasks", "Tâches"), L("Vault", "Coffre"), L("Settings", "Réglages"))
+    private val vaultIndex = screens.indexOf(vault)
+
+    companion object { /** Position of the Settings tab (it moves when the AI tab is shown). */ fun settingsIndex() = if (Store.aiTab) 5 else 4 }
     private val content = FrameLayout(a)
     private val bar = a.hbox()
     private val frame = FrameLayout(a)
@@ -62,14 +66,14 @@ class Tabs(private val a: MainActivity, start: Int) : Screen() {
     fun select(i: Int) {
         if (i == cur) return
         if (cur >= 0 && shown) screens[cur].onHide()
-        if (cur == 3) a.setSecure(false)
+        if (cur == vaultIndex) a.setSecure(false)
         cur = i
         content.removeAllViews()
         val v = screens[i].view()
         (v.parent as? ViewGroup)?.removeView(v)
         content.addView(v, FrameLayout.LayoutParams(MATCH, MATCH))
         for (k in 0 until bar.childCount) ((bar.getChildAt(k) as FrameLayout).getChildAt(0) as android.widget.ImageView).setColorFilter(if (k == i) Th.p.accent else 0xFF8F8AA8.toInt())
-        if (i == 3) a.setSecure(true)
+        if (i == vaultIndex) a.setSecure(true)
         if (shown) screens[i].onShow()
     }
 
@@ -133,6 +137,8 @@ class NotesScreen(private val a: MainActivity) : Screen() {
     init {
         root.setBackgroundColor(Th.bg)
         root.put(a.tabHeader(L("Notes", "Notes"),
+            a.iconBtn(R.drawable.ic_lens, L("Notia Lens: read text with the camera", "Notia Lens : lire du texte avec la caméra"), Th.ink) { a.push(LensScreen(a)) },
+            a.iconBtn(R.drawable.ic_translate, L("Translator", "Traducteur"), Th.ink) { a.push(TranslateScreen(a)) },
             a.iconBtn(R.drawable.ic_scan, L("Scan to PDF", "Scanner en PDF"), Th.ink) { ScanFlow.run(a) },
             a.iconBtn(R.drawable.ic_swap, L("Transfer", "Transfert"), Th.ink) { a.push(TransferScreen(a)) }))
         val search = a.field(L("Search", "Rechercher"))
@@ -200,7 +206,7 @@ class SettingsScreen(private val a: MainActivity) : Screen() {
 
             put(cap(L("Appearance", "Apparence")), MATCH, WRAP, 0f, 4, 6, 0, 8)
             put(group {
-                put(row(R.drawable.ic_eye, L("Dark mode", "Mode sombre"), null, sw(Store.dark) { c -> Store.dark = c; Store.saveState(); Store.flush(); a.start(4) }, null))
+                put(row(R.drawable.ic_eye, L("Dark mode", "Mode sombre"), null, sw(Store.dark) { c -> Store.dark = c; Store.saveState(); Store.flush(); a.start(Tabs.settingsIndex()) }, null))
                 put(divider(), MATCH, 1, 0f, 52, 0, 0, 0)
                 put(a.vbox {
                     setPadding(a.dp(16), a.dp(12), a.dp(16), a.dp(14))
@@ -218,6 +224,30 @@ class SettingsScreen(private val a: MainActivity) : Screen() {
             put(cap(L("AI", "IA")), MATCH, WRAP, 0f, 4, 0, 0, 8)
             put(group {
                 put(row(R.drawable.ic_ai, L("AI assistant (Groq)", "Assistant IA (Groq)"), L("Your free Groq key, the model, and a connection test", "Votre clé Groq gratuite, le modèle et un test de connexion"), chevron()) { AiUi.settingsSheet(a) })
+                put(divider(), MATCH, 1, 0f, 52, 0, 0, 0)
+                put(row(R.drawable.ic_ai, L("AI button in books", "Bouton IA dans les livres"), L("The “Ask AI” pill at the top of the reader. Turn off to remove it.", "La pastille « IA » en haut du lecteur. Désactivez-la pour la retirer."),
+                    sw(Store.aiButton) { c -> Store.aiButton = c; Store.saveState(); a.toast(if (c) L("AI button shown in books.", "Bouton IA affiché dans les livres.") else L("AI button removed from books.", "Bouton IA retiré des livres.")) }, null))
+                put(divider(), MATCH, 1, 0f, 52, 0, 0, 0)
+                put(row(R.drawable.ic_chat, L("AI assistant tab", "Onglet assistant IA"), L("Ask anything, send pictures, keep your chat history", "Posez n’importe quelle question, envoyez des images, gardez l’historique"),
+                    sw(Store.aiTab) { c -> Store.aiTab = c; Store.saveState(); Store.flush(); a.start(Tabs.settingsIndex()) }, null))
+            }, MATCH, WRAP, 0f, 0, 0, 0, 18)
+
+            put(cap(L("Voice and translation", "Voix et traduction")), MATCH, WRAP, 0f, 4, 0, 0, 8)
+            put(group {
+                put(a.vbox {
+                    setPadding(a.dp(16), a.dp(12), a.dp(16), a.dp(14))
+                    put(a.text(L("Dictation language", "Langue de la dictée"), 16f, Th.ink, true), MATCH, WRAP, 0f, 0, 0, 0, 4)
+                    put(a.text(L("Speech to text understands French and English. “Same as the app” follows the language above.", "La dictée comprend le français et l’anglais. « Comme l’app » suit la langue choisie plus haut."), 12.5f, Th.sub).apply { setLineSpacing(0f, 1.1f) }, MATCH, WRAP, 0f, 0, 0, 0, 10)
+                    val chipRow = a.hbox()
+                    fun draw() {
+                        chipRow.removeAllViews()
+                        for ((id, label) in listOf("auto" to L("Same as the app", "Comme l’app"), "en" to "English", "fr" to "Français"))
+                            chipRow.put(a.chip(label, Store.speechLang == id, 0, { Store.speechLang = id; Store.saveState(); draw() }), WRAP, WRAP, 0f, 0, 0, 8, 0)
+                    }
+                    draw(); put(chipRow)
+                })
+                put(divider(), MATCH, 1, 0f, 52, 0, 0, 0)
+                put(row(R.drawable.ic_translate, L("Offline translation models", "Modèles de traduction hors ligne"), L("See, download or delete the language models used by the translator", "Voir, télécharger ou supprimer les modèles de langue du traducteur"), chevron()) { TranslateUi.modelsSheet(a) })
             }, MATCH, WRAP, 0f, 0, 0, 0, 18)
 
             put(cap(L("About", "À propos")), MATCH, WRAP, 0f, 4, 0, 0, 8)
@@ -238,6 +268,10 @@ class SettingsScreen(private val a: MainActivity) : Screen() {
                 put(row(R.drawable.ic_link, L("Website", "Site web"), SITE, chevron()) { openUrl("https://$SITE") })
                 put(divider(), MATCH, 1, 0f, 52, 0, 0, 0)
                 put(row(R.drawable.ic_chat, L("Email", "E-mail"), EMAIL, chevron()) { mail() })
+                put(divider(), MATCH, 1, 0f, 52, 0, 0, 0)
+                // the Telegram logo keeps its own blue, so its tint is removed
+                put(row(R.drawable.ic_telegram, L("Join Us on Telegram", "Rejoignez-nous sur Telegram"), "t.me/songtechnologies", chevron()) { openUrl("https://t.me/songtechnologies") }
+                    .also { ((it as android.view.ViewGroup).getChildAt(0) as android.widget.ImageView).clearColorFilter() })
             }, MATCH, WRAP, 0f, 0, 0, 0, 16)
             put(a.text(L("© 2026 Notia. All rights reserved.", "© 2026 Notia. Tous droits réservés."), 12f, Th.sub).apply { gravity = Gravity.CENTER }, MATCH, WRAP, 0f, 0, 4, 0, 0)
         }
@@ -361,7 +395,7 @@ class SettingsScreen(private val a: MainActivity) : Screen() {
         try { a.startActivity(i) } catch (e: Exception) { a.toast(L("No email app found. Write to $EMAIL", "Aucune application e-mail. Écrivez à $EMAIL")) }
     }
 
-    private fun setLang(l: String) { if (Store.lang == l) return; Store.lang = l; Store.saveState(); Store.flush(); Reminders.channels(a); a.start(4) }
+    private fun setLang(l: String) { if (Store.lang == l) return; Store.lang = l; Store.saveState(); Store.flush(); Reminders.channels(a); a.start(Tabs.settingsIndex()) }
 
     override fun view(): View = root
     override fun onShow() { drawNotifs() }

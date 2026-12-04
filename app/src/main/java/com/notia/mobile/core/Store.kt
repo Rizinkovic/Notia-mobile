@@ -27,6 +27,8 @@ class Book(
     val bm: MutableList<Mark> = ArrayList(), val hl: MutableList<Mark> = ArrayList(),
     /** Author from the file's metadata. null = not looked up yet, "" = the file has none. */
     var author: String? = null,
+    /** Where the reader stopped: [page] (PDF page or ebook block, 1-based, 0 = unknown) and how far into it ([off], 0..1). Survives zoom and text-size changes. */
+    var off: Double = 0.0,
 )
 
 val CAT_COLORS = listOf("#8B6CF6", "#F2B33D", "#3DA5E0", "#EF6B9A", "#3FBF7F")
@@ -50,6 +52,11 @@ object Store {
     var toolsAll = false         // editor toolbar: false = basics only, true = every tool
     var notifAsked = false       // the first-launch notification prompt was shown
     var aiModel = ""             // AI model the user picked (empty = automatic)
+    var aiButton = true          // the "Ask AI" pill inside books (Settings can remove it)
+    var aiTab = true             // the AI assistant tab (free questions, pictures, chat history)
+    var speechLang = "auto"      // dictation language: auto (app language), en or fr
+    var trSrc = "fr"             // last translation direction
+    var trDst = "en"
     var lastOpen = 0L            // when the app was last used (drives the "come back" nudges)
     @Volatile var loaded = false
     private val listeners = ArrayList<() -> Unit>()
@@ -89,7 +96,8 @@ object Store {
         (readJson(File(dir, "state.json")) as? JSONObject)?.let { s ->
             lang = s.optString("lang", lang); dark = s.optBoolean("dark", true)
             remInactive = s.optBoolean("remInactive", true); remBooks = s.optBoolean("remBooks", true); readTotal = s.optLong("readTotal", -1L)
-            aiModel = s.optString("aiModel", "")
+            aiModel = s.optString("aiModel", ""); aiButton = s.optBoolean("aiButton", true); aiTab = s.optBoolean("aiTab", true)
+            speechLang = s.optString("speechLang", "auto"); trSrc = s.optString("trSrc", "fr"); trDst = s.optString("trDst", "en")
             textZoom = s.optDouble("textZoom", 1.0).toFloat().coerceIn(0.6f, 3.0f); toolsAll = s.optBoolean("toolsAll", false); notifAsked = s.optBoolean("notifAsked", false); lastOpen = s.optLong("lastOpen", 0L)
             s.optJSONArray("cats")?.let { a -> for (i in 0 until a.length()) a.getJSONObject(i).let { cats.add(Cat(it.getString("id"), it.getString("name"), it.optString("color", CAT_COLORS[0]))) } }
         }
@@ -138,7 +146,7 @@ object Store {
 
     private fun bookFrom(o: JSONObject) = Book(o.getString("id"), o.optString("title", "Book"), o.optString("kind", "txt"), o.getString("file"),
         o.optDouble("pct", 0.0), o.optInt("page"), o.optInt("total"), o.optLong("time"), o.optLong("last"), marks(o.optJSONArray("bm")), marks(o.optJSONArray("hl")),
-        if (o.has("author") && !o.isNull("author")) o.optString("author") else null)
+        if (o.has("author") && !o.isNull("author")) o.optString("author") else null, o.optDouble("off", 0.0))
 
     // ---- Expo (AsyncStorage) migration: notes, categories, tasks and library carry over ----
     private fun migrate(ctx: Context) {
@@ -203,12 +211,13 @@ object Store {
         for (k in dirty) when {
             k == "state" -> jobs.add(File(dir, "state.json") to JSONObject().put("lang", lang).put("dark", dark)
                 .put("remInactive", remInactive).put("remBooks", remBooks).put("textZoom", textZoom.toDouble())
-                .put("toolsAll", toolsAll).put("notifAsked", notifAsked).put("lastOpen", lastOpen).put("readTotal", readTotal).put("aiModel", aiModel)
+                .put("toolsAll", toolsAll).put("notifAsked", notifAsked).put("lastOpen", lastOpen).put("readTotal", readTotal).put("aiModel", aiModel).put("aiButton", aiButton).put("aiTab", aiTab)
+                .put("speechLang", speechLang).put("trSrc", trSrc).put("trDst", trDst)
                 .put("cats", JSONArray().also { a -> cats.forEach { a.put(JSONObject().put("id", it.id).put("name", it.name).put("color", it.color)) } }).toString())
             k == "tasks" -> jobs.add(File(dir, "tasks.json") to JSONArray().also { a -> tasks.forEach { a.put(JSONObject().put("id", it.id).put("title", it.title).put("due", it.due ?: JSONObject.NULL).put("done", it.done).put("armed", it.armed)) } }.toString())
             k == "lib" -> jobs.add(File(dir, "library.json") to JSONArray().also { a -> books.forEach { b ->
                 a.put(JSONObject().put("id", b.id).put("title", b.title).put("kind", b.kind).put("file", b.file).put("pct", b.pct).put("page", b.page).put("total", b.total)
-                    .put("time", b.time).put("last", b.last).put("bm", marksJson(b.bm)).put("hl", marksJson(b.hl)).also { j -> b.author?.let { j.put("author", it) } }) } }.toString())
+                    .put("time", b.time).put("last", b.last).put("off", b.off).put("bm", marksJson(b.bm)).put("hl", marksJson(b.hl)).also { j -> b.author?.let { j.put("author", it) } }) } }.toString())
             k.startsWith("n:") -> notes.firstOrNull { it.id == k.substring(2) }?.let { n ->
                 jobs.add(File(dir, "notes/${n.id}.json") to JSONObject().put("id", n.id).put("title", n.title).put("html", n.html).put("cat", n.cat ?: "").put("created", n.created).put("modified", n.modified).toString())
             }

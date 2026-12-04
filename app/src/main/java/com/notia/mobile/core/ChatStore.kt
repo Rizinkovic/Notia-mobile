@@ -6,7 +6,7 @@ import java.io.File
 import java.util.concurrent.Executors
 
 /** One message of an AI chat. [summary] marks an answer to a summary request. */
-class Msg(val mine: Boolean, val text: String, val summary: Boolean = false)
+class Msg(val mine: Boolean, val text: String, val summary: Boolean = false, val img: String = "", val ctx: String = "")
 
 /** AI chat history, kept on this phone only: one chat per book, in chat/<book id>.json. */
 object ChatStore {
@@ -19,13 +19,13 @@ object ChatStore {
         try {
             val f = file(id); if (!f.exists()) return out
             val a = JSONArray(f.readText())
-            for (i in 0 until a.length()) a.getJSONObject(i).let { out.add(Msg(it.optBoolean("u"), it.optString("t"), it.optBoolean("s"))) }
+            for (i in 0 until a.length()) a.getJSONObject(i).let { out.add(Msg(it.optBoolean("u"), it.optString("t"), it.optBoolean("s"), it.optString("i"), it.optString("c"))) }
         } catch (e: Exception) {}
         return out
     }
 
     fun save(id: String, msgs: List<Msg>) {
-        val json = JSONArray().also { a -> msgs.takeLast(KEEP).forEach { a.put(JSONObject().put("u", it.mine).put("t", it.text).put("s", it.summary)) } }.toString()
+        val json = JSONArray().also { a -> msgs.takeLast(KEEP).forEach { a.put(JSONObject().put("u", it.mine).put("t", it.text).put("s", it.summary).put("i", it.img).put("c", it.ctx)) } }.toString()
         io.execute {
             try {
                 val f = file(id); f.parentFile?.mkdirs()

@@ -225,6 +225,9 @@ abstract class Screen {
     open fun onShow() {}
     open fun onHide() {}
     open fun onDestroy() {}
+    /** The whole app goes to the background / comes back (camera screens release and reopen the camera). */
+    open fun onAppPause() {}
+    open fun onAppResume() {}
     /** return true when the back press was consumed */
     open fun onBack(): Boolean = false
 }

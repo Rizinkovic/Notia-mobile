@@ -117,7 +117,7 @@ class ReaderScreen(private val a: MainActivity, bookId: String) : Screen() {
         root.addView(penBar.view, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).also { it.bottomMargin = a.dp(92) })
 
         // the AI button: a glass pill at the top left of the page, under the header
-        if (b != null) {
+        if (b != null && Store.aiButton) {
             val ai = a.hbox {
                 background = a.glass(22f); elevation = a.dpf(8f); gravity = Gravity.CENTER_VERTICAL
                 setPadding(a.dp(12), a.dp(8), a.dp(15), a.dp(8)); isClickable = true; alpha = 0f
@@ -167,6 +167,7 @@ class ReaderScreen(private val a: MainActivity, bookId: String) : Screen() {
                 { message(L("This PDF could not be opened. It may be damaged or password-protected.", "Ce PDF n’a pas pu être ouvert. Il est peut-être endommagé ou protégé par mot de passe."), true) },
                 { on -> selBar.visibility = if (on) View.VISIBLE else View.GONE })
             p.setHighlights(b.hl)
+            if (b.page > 0) p.restore(b.page - 1, b.off.toFloat())
             p.setInk(InkStore.loadPdf(b.id), { saveInk() }, { penBar.show() })
             pdf = p
             // PdfScroll must be attached to get a width before it starts loading
@@ -195,6 +196,7 @@ class ReaderScreen(private val a: MainActivity, bookId: String) : Screen() {
             book?.let { web?.evaluateJavascript("applyInk(" + JSONObject.quote(InkStore.loadWeb(it.id)) + ")", null) }
         }) }
         @JavascriptInterface fun progress(p: Double) { a.post(Runnable { this@ReaderScreen.progress(p) }) }
+        @JavascriptInterface fun anchor(i: Int, o: Double) { a.post(Runnable { book?.let { it.page = i + 1; it.off = o.coerceIn(0.0, 1.0); Store.saveLib() } }) }
         @JavascriptInterface fun highlight(text: String, color: String) { a.post(Runnable { addHighlight(text, try { Color.parseColor(color) } catch (e: Exception) { 0 }) }) }
         @JavascriptInterface fun sel(text: String) { a.post(Runnable { webSel = text; selBar.visibility = if (text.isNotBlank()) View.VISIBLE else View.GONE }) }
         @JavascriptInterface fun zoom(z: Double) { a.post(Runnable { Store.textZoom = z.toFloat().coerceIn(0.6f, 3f); Store.saveState() }) }
@@ -264,10 +266,18 @@ class ReaderScreen(private val a: MainActivity, bookId: String) : Screen() {
             }
         }
         content.addView(w, 0, FrameLayout.LayoutParams(MATCH, MATCH))
-        w.loadUrl("https://notia.local/reader.html?p=" + pct)
+        w.loadUrl("https://notia.local/reader.html?p=" + pct + (if (b.page > 0) "&a=" + (b.page - 1) + "&o=" + b.off else ""))
     }
 
-    private fun progress(p: Double) { pct = p.coerceIn(0.0, 1.0); book?.let { it.pct = pct; Store.saveLib() }; updateStats() }
+    private fun progress(p: Double) {
+        pct = p.coerceIn(0.0, 1.0)
+        book?.let { b ->
+            b.pct = pct
+            pdf?.anchor()?.let { (pg, off) -> b.page = pg + 1; b.off = off.toDouble() }     // the exact page and spot, not just a percentage
+            Store.saveLib()
+        }
+        updateStats()
+    }
 
     private fun jump(p: Double) { pdf?.jump(p); web?.evaluateJavascript("jump($p)", null) }
 

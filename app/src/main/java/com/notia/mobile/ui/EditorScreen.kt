@@ -184,7 +184,10 @@ class EditorScreen(private val a: MainActivity, private val id: String) : Screen
             put(cells(
                 tIcon(R.drawable.ic_ink, L("Pen (stylus)", "Stylo (stylet)"), Th.accent) { penBar.toggle() },
                 tIcon(R.drawable.ic_doc, L("Handwriting page", "Page manuscrite"), Th.accent) { addPad() },
-                View(a), View(a), View(a), View(a),
+                tIcon(R.drawable.ic_mic, L("Dictate (speech to text)", "Dicter (voix en texte)"), Th.accent) { SpeechUi.dictate(a, L("Insert in note", "Insérer dans la note")) { t -> js("ins(" + org.json.JSONObject.quote(NoteMaker.htmlOfText(t)) + ")") } },
+                tIcon(R.drawable.ic_lens, L("Read text with the camera", "Lire du texte avec la caméra"), Th.accent) { a.push(LensScreen(a, false) { t -> js("ins(" + org.json.JSONObject.quote(NoteMaker.htmlOfText(t)) + ")") }) },
+                tIcon(R.drawable.ic_translate, L("Translator", "Traducteur"), Th.accent) { a.push(TranslateScreen(a)) },
+                View(a),
             ))
             put(View(a).apply { setBackgroundColor(Th.line) }, MATCH, 1, 0f, 8, 4, 8, 4)
         }

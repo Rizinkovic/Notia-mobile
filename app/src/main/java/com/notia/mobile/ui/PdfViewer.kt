@@ -245,7 +245,9 @@ class PdfView(
     private fun ready(w: FloatArray, h: FloatArray) {
         n = w.size; pw = w; ph = h; tops = FloatArray(n); dhI = IntArray(n)
         layoutPages()
-        sy = start.coerceIn(0.0, 1.0).toFloat() * room(); clampScroll()
+        val rp = restorePage
+        sy = if (rp in 0 until n) tops[rp] + restoreOff.coerceIn(0f, 1f) * dhI[rp] - 1f else start.coerceIn(0.0, 1.0).toFloat() * room()
+        clampScroll()
         onReady(n); invalidate()
     }
 
@@ -270,6 +272,17 @@ class PdfView(
     private var progressQueued = false
     private val progressRun = Runnable { progressQueued = false; if (!closed && n > 0) onProgress(fraction()) }
     private fun notifyProgress() { if (n > 0 && !progressQueued) { progressQueued = true; postDelayed(progressRun, 150) } }
+
+    private var restorePage = -1
+    private var restoreOff = 0f
+    /** Where to open: this page (0-based) and how far down it (0..1). Call before the document is ready. */
+    fun restore(page: Int, off: Float) { restorePage = page; restoreOff = off }
+    /** The page at the top of the screen and how far down it the screen starts; stays right when sizes are refined. */
+    fun anchor(): Pair<Int, Float>? {
+        if (n == 0) return null
+        val i = pageAtY(sy + 2f).coerceIn(0, n - 1)
+        return i to (if (dhI[i] > 0) ((sy + 1f - tops[i]) / dhI[i]).coerceIn(0f, 1f) else 0f)
+    }
 
     fun jump(p: Double) { sy = p.coerceIn(0.0, 1.0).toFloat() * room(); clampScroll(); invalidate(); notifyProgress() }
     fun jumpToPage(page: Int) { if (n > 0) { sy = (tops[(page - 1).coerceIn(0, n - 1)] - pad).coerceAtLeast(0f); clampScroll(); invalidate(); notifyProgress() } }

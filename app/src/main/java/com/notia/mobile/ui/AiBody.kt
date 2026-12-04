@@ -1,0 +1,103 @@
+package com.notia.mobile.ui
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.graphics.Typeface
+import android.view.Gravity
+import android.view.View
+import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
+import android.widget.LinearLayout
+import android.widget.TableLayout
+import android.widget.TableRow
+import android.widget.TextView
+import com.notia.mobile.MainActivity
+import com.notia.mobile.core.AiParse
+
+/**
+ * The body of one AI answer. It turns Markdown into real views: text with bold, italic and formulas, tables with borders that
+ * scroll sideways when wide, code blocks, and display equations on their own line. While an answer streams in, only the part
+ * that changed is rebuilt, so a long table or an equation does not flicker.
+ */
+class AiBody(private val a: MainActivity, private val pal: AiMd.Pal, private val maxW: Int) : LinearLayout(a) {
+    private val kinds = ArrayList<String>()
+    private val keys = ArrayList<String>()
+    private val views = ArrayList<View>()
+
+    init { orientation = VERTICAL }
+
+    private fun textView(md: String) = a.text("", 15f, Th.ink).apply {
+        setLineSpacing(0f, 1.28f); setTextIsSelectable(true); maxWidth = maxW; text = AiMd.render(md, pal)
+    }
+
+    private fun tableView(t: AiParse.Table): View {
+        val grid = TableLayout(a)
+        val tint = if (Store_dark()) 0x26FFFFFF else 0x14000000
+        t.rows.forEachIndexed { r, row ->
+            val tr = TableRow(a)
+            row.forEachIndexed { c, cell ->
+                val tv = a.text(AiMd.inline(cell, pal, if (r == 0) AiParse.BOLD else 0), 13.5f, Th.ink).apply {
+                    setPadding(a.dp(10), a.dp(8), a.dp(10), a.dp(8)); setLineSpacing(0f, 1.15f); maxWidth = a.dp(230)
+                    gravity = when (t.aligns.getOrElse(c) { 0 }) { 1 -> Gravity.CENTER_HORIZONTAL; 2 -> Gravity.END; else -> Gravity.START }
+                    background = a.rounded(if (r == 0) tint else 0, 0f, Th.line, 0.6f)
+                }
+                tr.addView(tv, TableRow.LayoutParams(WRAP, MATCH))
+            }
+            grid.addView(tr, TableLayout.LayoutParams(WRAP, WRAP))
+        }
+        return HorizontalScrollView(a).apply {
+            isHorizontalScrollBarEnabled = false; overScrollMode = OVER_SCROLL_NEVER
+            background = a.rounded(0, 12f, Th.line); clipRound(12f)
+            addView(grid, FrameLayout.LayoutParams(WRAP, WRAP))
+        }
+    }
+
+    private fun codeView(c: AiParse.Code): View = a.vbox {
+        background = a.rounded(pal.codeBg, 12f)
+        put(a.hbox {
+            setPadding(a.dp(12), a.dp(6), a.dp(6), 0)
+            put(a.text(c.lang.ifBlank { L("code", "code") }, 11f, Th.sub, true), 0, WRAP, 1f)
+            put(a.text(L("Copy", "Copier"), 12f, Th.accent, true).apply {
+                setPadding(a.dp(10), a.dp(6), a.dp(10), a.dp(6)); isClickable = true
+                setOnClickListener { (a.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Notia", c.body)); a.toast(L("Copied.", "Copié.")) }
+            }, WRAP, WRAP)
+        })
+        put(HorizontalScrollView(a).apply {
+            isHorizontalScrollBarEnabled = false; overScrollMode = OVER_SCROLL_NEVER
+            addView(a.text(c.body, 12.5f, Th.ink).apply { typeface = Typeface.MONOSPACE; setPadding(a.dp(12), a.dp(2), a.dp(12), a.dp(12)); setLineSpacing(0f, 1.15f); setTextIsSelectable(true) }, FrameLayout.LayoutParams(WRAP, WRAP))
+        }, MATCH, WRAP)
+    }
+
+    private fun formulaView(f: AiParse.Formula): View = HorizontalScrollView(a).apply {
+        isHorizontalScrollBarEnabled = false; overScrollMode = OVER_SCROLL_NEVER
+        background = a.rounded(pal.codeBg, 12f)
+        addView(a.text(AiMd.math(f.latex, pal, 1.12f), 17f, Th.ink).apply {
+            gravity = Gravity.CENTER; setPadding(a.dp(16), a.dp(12), a.dp(16), a.dp(12)); setLineSpacing(0f, 1.3f); setTextIsSelectable(true)
+        }, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.CENTER))
+    }
+
+    private fun Store_dark() = com.notia.mobile.core.Store.dark
+
+    /** Shows [md]; [streaming] adds a live cursor at the end. */
+    fun set(md: String, streaming: Boolean = false) {
+        val segs = ArrayList(AiParse.segments(md))
+        if (streaming) { val last = segs.lastOrNull(); if (last is AiParse.Text) segs[segs.size - 1] = AiParse.Text(last.md + " ▍") else segs.add(AiParse.Text("▍")) }
+        for ((i, s) in segs.withIndex()) {
+            val kind: String; val key: String
+            when (s) {
+                is AiParse.Text -> { kind = "t"; key = s.md }
+                is AiParse.Table -> { kind = "tb"; key = s.rows.toString() + s.aligns }
+                is AiParse.Code -> { kind = "c"; key = s.lang + "\u0000" + s.body }
+                is AiParse.Formula -> { kind = "m"; key = s.latex }
+            }
+            if (i < views.size && keys[i] == key && kinds[i] == kind) continue
+            if (i < views.size && kinds[i] == "t" && kind == "t") { (views[i] as TextView).text = AiMd.render((s as AiParse.Text).md, pal); keys[i] = key; continue }
+            val v = when (s) { is AiParse.Text -> textView(s.md); is AiParse.Table -> tableView(s); is AiParse.Code -> codeView(s); is AiParse.Formula -> formulaView(s) }
+            val lp = LayoutParams(if (kind == "t") WRAP else MATCH, WRAP).also { it.topMargin = if (i == 0) 0 else a.dp(8) }
+            if (i < views.size) { removeViewAt(i); addView(v, i, lp); views[i] = v; kinds[i] = kind; keys[i] = key }
+            else { addView(v, lp); views.add(v); kinds.add(kind); keys.add(key) }
+        }
+        while (views.size > segs.size) { val k = views.size - 1; removeViewAt(k); views.removeAt(k); kinds.removeAt(k); keys.removeAt(k) }
+    }
+}

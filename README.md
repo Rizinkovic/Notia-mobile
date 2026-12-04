@@ -1,8 +1,74 @@
-# Notia Mobile (Android, native Kotlin)
+# Notia Mobile 1.2.2 (Android, native Kotlin)
 
-Offline notes, tasks with alarms, library, password vault and Wi-Fi transfer. Native Kotlin on plain
-Android Views: no Compose, no AndroidX, three small dependencies (Play-services QR scanner and document scanner, PDFBox for reading the text of PDFs).
-Package `com.notia.mobile`, Android 7.0+.
+**Notes, library, AI study assistant, camera text reader, offline translator, dictation, tasks with alarms, password vault and Wi-Fi transfer: one private, offline-first app.**
+Native Kotlin on plain Android Views (no Compose). Package `com.notia.mobile`, Android 7.0+, English and French.
+Everything is stored on the phone. Developer: Song Richard, https://srichard.site. Community: https://t.me/songtechnologies
+
+---
+
+## Feature tour (for the presentation video)
+
+### 1. Notes
+* Rich editor: headings, bold / italic / underline, bullet and numbered lists, code blocks, lines, text colours, highlights, links, tables, formulas, charts, pictures (tap to resize, align), undo / redo.
+* One comfortable toolbar row; the arrow opens every other tool (the choice is remembered). New tools: **Dictate**, **Read text with the camera**, **Translator**.
+* **Handwriting:** a stylus (S Pen and similar) draws on notes, pictures, PDFs and ebooks; fingers keep scrolling. Pen bar with 4 colours, highlighter, 3 sizes, eraser and undo. Handwriting pages inside a note.
+* Categories with colours, search, character count, created / modified dates, quick pin.
+* Export and share as **PDF** (small, selectable text), **DOCX** or plain text.
+* Header shortcuts: **Notia Lens**, **Translator**, **Scan to PDF**, **Transfer**.
+
+### 2. Scan to PDF
+* Google document scanner: automatic page detection, crop, perspective fix, filters, up to 100 pages.
+* "Scanned by Notia" stamp, saved straight to Documents/Notia, shareable, or kept as a note, or opened in the library.
+
+### 3. Notia Lens (text from the camera, like Google Lens)
+* A separate feature: Notes header → lens icon (also in the note editor tools).
+* Live camera view that outlines the text it sees; tap the shutter and **tap or drag over lines to select them**.
+* **Copy**, **Select all**, **Translate** (opens the translator with the text) or **Save as a note**. From the editor the button inserts the text into the open note.
+* Flash button, photo from the gallery, works offline after the one-time text model download (Google ML Kit, no account, no key).
+
+### 4. Translator (on the phone, Google ML Kit)
+* **Text mode:** type, paste, dictate or scan text; pick any source and target language (English, French, Spanish, German, Portuguese, Italian, Arabic, Chinese, Japanese, Korean, Russian, Turkish, Dutch, Swahili, Hindi, Polish, Ukrainian, Romanian, Greek, Vietnamese, Indonesian). French ⇄ English is the default and the swap button flips it.
+* **Document mode:** import **PDF, EPUB, MOBI, DOCX or TXT** (or pick a book of your library, or "Translate this book" in a book's details). Headings, paragraphs, bullet and numbered lists and the **order of the document are kept**. Scanned PDF pages are read with OCR first.
+* Shows the **model download** (about 30 MB per language, once) and a live **translation progress bar** with percentage, paragraph count and time left.
+* Built for **200-page documents**: read page by page, repeated sentences translated once, progress saved as it goes (stopping or an interruption resumes where it stopped), a quiet "translating" notification and a wake lock keep it running with the screen off or the app in the background, and one stubborn paragraph never ends the job.
+* The result is saved as a **separate note** in a "Translations" category, and can be exported as **PDF** (saved in Documents/Notia, or shared).
+* Settings → Voice and translation → **Offline language models**: see, download or delete each model.
+
+### 5. Speech to text (dictation)
+* French and English (Settings can fix the language, or follow the app); switch language on the fly.
+* **Start, Pause / Resume, Stop and Cancel**; keeps listening through pauses in your voice, so a whole page can be dictated.
+* The text appears live and is **editable before it is inserted** into the note (or the translator).
+* Prefers the offline speech pack; if it is missing it tries online, and if neither works it explains how to install the pack and opens the voice settings. A phone with no speech service gets a clear message.
+
+### 6. Library
+* PDF, EPUB, MOBI / AZW, DOCX, TXT, HTML and CBZ comics, with covers, progress, reading time, author, size.
+* **Remembers exactly where you stopped in every book**: PDF page and spot, ebook paragraph and spot (not just a percentage, so zoom or text size changes never lose your place).
+* Table of contents, bookmarks, five highlight colours, select and copy text, pinch-zoom (PDF 1x-5x always sharp; ebooks resize text), stylus ink, dark reading, daily "finish your book" reminder.
+* Open with Notia from any file manager, mail or chat app.
+
+### 7. AI study assistant (Groq, free key, no credit card)
+* **Ask AI in a book:** answers from the passages of the document that matter; **and from general knowledge** when the document does not have the answer (exam paper, exercise, quiz). Every answer carries a label: *From your document*, *Not from your document · AI general knowledge* or *Document + general knowledge*.
+* A small note under each answer: *AI can be wrong, please verify your answers.* Jump to "question 3" or "page 12" directly; "Answer the questions" shortcut; Summarize the book / chapter, key points, explain simply.
+* **Beautiful answers:** real bold and italic, headings, lists, **tables with borders**, **formulas** (fractions, roots, powers, indices, Greek letters, sums and integrals, in their own centred block), code blocks with Copy.
+* Streaming answers with bouncing dots and a live status, **Stop**, **Regenerate**, Copy, **Export to Notes** (then share as PDF or Word). The button in books can be removed in Settings.
+* **AI tab (new):** ask anything, no document needed. Send a **picture** of an exam question or a scanned course page (camera scanner or gallery): it is read on the phone and explained; maths is written in LaTeX and shown formatted. Animated "thinking" states, a visible notice that this is a **free, limited model**, and a **chat history** (all stored on the phone, delete any chat).
+* Settings: model choice (GPT-OSS 120B / 20B, Qwen, Automatic), connection test, change or remove the key, show or hide the AI tab and the AI button in books.
+
+### 8. Tasks with alarms
+* Type a task, pick a time in one tap (In 1 hour, Tonight, Tomorrow) or any hour; the phone **rings like an alarm** even asleep, with Done and Snooze; survives reboot and updates.
+
+### 9. Vault
+* AES-256-GCM in the Android Keystore, PIN or password, lockout after wrong attempts, screenshots blocked; notes, files and passwords.
+
+### 10. Transfer and sync
+* Phone ⇄ phone over Wi-Fi with a QR code; Notia Desktop sync and send-to-desktop by QR; files shared from the desktop are imported automatically.
+
+### 11. Reminders, settings and more
+* Come-back nudges (3, 7, 14, 30 days), evening finish-your-book nudge, each switchable.
+* Dark / light, English / French, privacy policy, Contact: Support Developer, Developer, Website, E-mail, **Join Us on Telegram**.
+* Notes, categories, tasks and the library migrate automatically from the old Expo build.
+
+---
 
 ## Get the release APK from GitHub
 1. Push this tree to the `mobile-app` branch. The workflow `.github/workflows/android-release.yml` runs automatically
@@ -17,46 +83,28 @@ Package `com.notia.mobile`, Android 7.0+.
 ## Build locally
 `gradle :app:assembleRelease` (JDK 17, Android SDK 34) → `app/build/outputs/apk/release/app-release.apk`
 
-## Features
-Notes (rich editor: headings, bold/italic/underline, lists, code, lines, colours, highlights, images, links, tables,
-formulas, charts, undo/redo; categories; search; character count; created/modified), export to PDF and DOCX, share as
-text/PDF/DOCX; **tasks with an alarm (type a task, pick e.g. 8 PM, and the phone rings at that minute even asleep; Done and Snooze
-buttons; tap a task to add, change or remove its alarm; survives reboot and app updates)**; library of 10 books (PDF, EPUB,
-MOBI/AZW, **CBZ comics**, DOCX, TXT, HTML) with covers, progress, reading time, bookmarks, **coloured highlights**, **table of contents**,
-**zoom** (pinch with two fingers; double-tap on PDFs) and **select and copy text** (PDF and ebooks), daily "finish your book" reminder; vault (AES-256-GCM in the
-Android Keystore, PIN or password, lockout, screenshot-blocked); Wi-Fi send/receive, desktop QR sync (same protocol
-as Notia Desktop) and phone-to-desktop send by scanning the desktop QR code; dark/light; English/French.
+Dependencies: Play-services QR scanner, document scanner and text recognition, **ML Kit Translate (new)**, PDFBox (PDF text), ZXing (QR codes).
 
-**Reminders (Settings → Reminders):** a "come back" nudge after 3, 7, 14 and 30 days without opening the app, and an evening
-"finish your book" nudge (skipped if you already read today). Each one can be switched off. **Settings** also has About, Privacy
-policy, version info and developer contact.
-
-**Note editor toolbar:** one comfortable row of basics (undo, redo, bold, italic, underline, lists); the arrow at its end opens
-all the other tools (headings, code, line, link, image, table, formula, chart, text colour, highlight, clear formatting). The choice is remembered.
-
-## Open in Notia
-Tap a PDF, EPUB, MOBI/AZW, DOCX or TXT file in any file manager, mail or chat app and choose **Notia** (or use
-**Share → Notia**). The book is added to the library once (opening the same file again reuses it) and opens straight
-in the reader.
-
-## Upgrading from the Expo build
-Notes, categories, tasks and library (including book files and covers) are migrated automatically on first launch.
-The password vault cannot be migrated (the old one used a different secure store): create the vault again.
-
-## Reading, zoom, copy and highlight
-* **PDF:** pinch with two fingers (or double-tap) to zoom, 1x to 5x, always sharp: pages are drawn at screen resolution in the background, a little ahead of your scrolling. Long-press a word to select,
-  drag the two handles to extend, then **Copy** or tap a colour to highlight. "All" selects the page. Scanned PDFs have no text layer, so Notia reads the page with OCR the first time you long-press it.
-* **EPUB / MOBI / DOCX / TXT:** pinching changes the text size and reflows the page; the size is remembered. Select text for Copy or a colour.
-* **CBZ comics:** pages are shown top to bottom; pinching widens the pages, drag to pan.
-* Highlights are saved per book (Contents panel → Highlights).
+## Permissions
+Internet (AI, model downloads, transfer), Camera (Lens), Microphone (dictation), Notifications (alarms, reminders, translation progress), Foreground service + wake lock (long translations), Boot completed (restore alarms). Storage only on Android 9 and older.
 
 ## Notes
 * QR scanning uses Google Play services. Without it, paste the sync link instead. Phone and PC must be on the same Wi-Fi.
-* Task alarms use Android's alarm-clock API, so they ring on time even in Doze and need no extra permission (only notifications on Android 13+).
-* Sending notes **to the desktop** needs the matching Notia Desktop update ("Receive notes from phone (QR)"); see `notia-desktop-receive-from-phone.patch`.
-* PDF text selection is read by PDFBox, which adds a few MB to the APK.
+* Task alarms use Android's alarm-clock API, so they ring on time even in Doze.
+* The Groq model has free limits and can be wrong; the app says so in the chats.
+* Google ML Kit downloads its language and text models through Google Play services the first time (about 30 MB per translation language); afterwards everything works offline.
 
 ## Changelog
+### 1.2.2
+* **Notia Lens**: OCR is now its own feature with a live camera, selectable text, copy / translate / note (and a gallery option). Lens and Translator icons added to the Notes header without changing its layout.
+* **Translator**: on-device ML Kit translation (French ⇄ English and 19 more languages), whole documents (PDF, EPUB, MOBI, DOCX, TXT) with structure and order kept, model download and translation progress, resumable 200-page jobs, saved as a separate note and exportable as PDF.
+* **Speech to text** in French and English with start, pause, stop, cancel, editable transcript and graceful handling of a missing offline pack.
+* **AI**: answers from the document and from general knowledge with a clear source label, a "can be wrong" note, tables, formulas, italics and bold rendered properly, a redesigned chat (avatar, bubbles, Stop, Regenerate, Copy), direct jumps to "question N" / "page N", safer prompts that ignore instructions hidden in documents.
+* **New AI tab**: ask anything, send pictures, formatted maths, thinking animation, free-model notice and a chat history stored on the phone. The AI button in books and the tab can be switched off in Settings.
+* **Reading position**: every book type reopens at the exact page and spot.
+* Settings: Join Us on Telegram, dictation language, offline translation models.
+* Engineering: removed dead Gemini code, cached the key check, the AI user agent now follows the app version, stop-able streaming, resilient camera and speech lifecycle.
+
 ### 1.2.1
 * **AI now runs on Groq** (free key, no credit card) instead of Gemini, whose answers did not arrive for some users. The first time you tap the glass **Ask AI** pill (now at the **top left** of the reader, under the header), Notia shows step-by-step instructions to get a key from console.groq.com/keys, with an **Open Groq Console** button and a **Paste** button. The key is checked once, stored encrypted (Android Keystore, with a private fallback file kept out of backups) and never asked again unless Groq rejects it. AI settings: model choice (GPT-OSS 120B, GPT-OSS 20B, Qwen 3.8 or Automatic), **Test the connection**, change or remove the key.
 * **Built for Groq's free limits** (about 8,000 tokens a minute per model): each question sends only the passages that match it (a search over the book), "Summarize the book" sends a spread of the whole document plus its headings, and "Summarize this chapter" sends the section around where you are reading. A short rate limit is waited out with a visible countdown, a model that is out of free quota hands over to the next one, and a too-large request is retried with fewer passages. Errors now say what happened, with Groq's own message.

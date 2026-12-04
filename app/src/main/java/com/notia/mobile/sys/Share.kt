@@ -182,6 +182,20 @@ object Library {
         return name to size
     }
 
+    /** Copies a picked file into [dir] without adding it to the library (used by the translator). Returns the file, its kind and its name. Throws Fail(unsupported|big|empty). */
+    fun stage(ctx: Context, uri: Uri, dir: File): Triple<File, String, String> {
+        val (name, size) = meta(ctx, uri)
+        val ext = name.substringAfterLast('.', "").lowercase()
+        val kind = kindOf(ext, ctx.contentResolver.getType(uri) ?: "") ?: sniff(ctx, uri) ?: throw Fail("unsupported")
+        if (kind == "cbz") throw Fail("unsupported")
+        if (size > 150L * 1024 * 1024) throw Fail("big")
+        dir.mkdirs()
+        val f = File(dir, "src_" + System.currentTimeMillis() + "." + kind)
+        ctx.contentResolver.openInputStream(uri)?.use { i -> f.outputStream().use { o -> i.copyTo(o) } } ?: throw Fail("invalid")
+        if (f.length() == 0L) { f.delete(); throw Fail("empty") }
+        return Triple(f, kind, name)
+    }
+
     /** The library book this file was already imported as (same title and size), or null. */
     fun existing(ctx: Context, uri: Uri): Book? {
         val (name, size) = meta(ctx, uri)

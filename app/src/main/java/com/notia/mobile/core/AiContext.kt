@@ -68,9 +68,37 @@ object AiContext {
     private fun render(cs: List<Chunk>, idx: List<Int>, total: Int, per: Int = Int.MAX_VALUE): String =
         idx.joinToString("\n\n") { label(cs[it], total) + "\n" + cs[it].text.take(per) }
 
+    private val ASKED_NUMBER = Regex("\\b(question|questions|exercise|exercises|exercice|exercices|problem|problems|probl[eè]me|problemes|part|partie|q)\\s*[.:#n°]*\\s*(\\d{1,3})\\b", RegexOption.IGNORE_CASE)
+    private val ASKED_PAGE = Regex("\\b(?:page|p\\.?)\\s*(\\d{1,4})\\b", RegexOption.IGNORE_CASE)
+
+    /**
+     * "Answer question 3", "exercice 2", "what is on page 12": goes straight to that place in the document instead of guessing by keywords.
+     * Returns null when the request names no such place or the place is not found.
+     */
+    fun locate(text: String, query: String, budget: Int = BUDGET): String? {
+        ASKED_PAGE.find(query)?.let { m ->
+            val n = m.groupValues[1]
+            val at = Regex("\\[Page $n]").find(text)
+            if (at != null) {
+                val end = breakAt(text, at.range.first, Math.min(budget, 6000))
+                return "The page the user asked about, and what follows it:\n\n" + text.substring(at.range.first, end).trim()
+            }
+        }
+        val asked = ASKED_NUMBER.find(query) ?: return null
+        val n = asked.groupValues[2]
+        // the line that starts that question: "3.", "3)", "Q3", "Question 3", "Exercice 3 :" ...
+        val rx = Regex("(?im)^[ \\t]*(?:(?:question|exercise|exercice|problem|probl[eè]me|part|partie|q)[ \\t]*[.:#n°]*[ \\t]*)?$n(?!\\d)[ \\t]*[.):\\-–]?[ \\t]*(?=\\S)")
+        val hit = rx.find(text) ?: return null
+        val head = text.substring(0, Math.min(text.length, 900)).trim()      // the instructions at the top of a paper
+        val from = hit.range.first
+        val end = breakAt(text, from, Math.min(budget - head.length, 5000).coerceAtLeast(1500))
+        return "Start of the document:\n" + head + "\n\nThe question the user asked about, and what follows it:\n\n" + text.substring(from, end).trim()
+    }
+
     /** The passages that answer [query] (the question and, for a short follow-up, the one before it). */
     fun pick(text: String, query: String, pct: Double, budget: Int = BUDGET): String {
         if (text.length <= budget) return text
+        locate(text, query, budget)?.let { return it }
         val cs = chunks(text); if (cs.isEmpty()) return ""
         val ts = terms(query)
         val ranked = if (ts.isEmpty()) emptyList() else rank(cs, ts)
