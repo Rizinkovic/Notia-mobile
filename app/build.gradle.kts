@@ -20,7 +20,7 @@ android {
         minSdk = 24
         targetSdk = 34
         versionCode = 100 + (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1)
-        versionName = "1.2.2"
+        versionName = "1.2.3"
         resourceConfigurations += listOf("en", "fr")
     }
 
@@ -51,7 +51,20 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
 
+    // The translator brings native libraries for every processor type, which is what turned a 7 MB app into 70 MB.
+    // One APK per processor family (almost every phone since 2017 is arm64-v8a; older 32-bit phones use armeabi-v7a),
+    // and the native libraries are compressed inside the APK.
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a", "armeabi-v7a")
+            isUniversalApk = false
+        }
+    }
+
     packaging {
+        jniLibs { useLegacyPackaging = true }
         resources.excludes += setOf(
             "/META-INF/*.version", "/META-INF/*.kotlin_module", "/META-INF/{AL2.0,LGPL2.1}",
             "DebugProbesKt.bin", "kotlin-tooling-metadata.json", "/kotlin/**", "**/*.kotlin_builtins",

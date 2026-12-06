@@ -41,6 +41,7 @@ import org.json.JSONTokener
 import java.io.ByteArrayInputStream
 
 class ReaderScreen(private val a: MainActivity, bookId: String) : Screen() {
+    private var aiPill: View? = null
     private val book: Book? = Store.books.firstOrNull { it.id == bookId }
     private val root = FrameLayout(a).apply { setBackgroundColor(Th.bg) }
     private val content = FrameLayout(a)
@@ -117,7 +118,7 @@ class ReaderScreen(private val a: MainActivity, bookId: String) : Screen() {
         root.addView(penBar.view, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).also { it.bottomMargin = a.dp(92) })
 
         // the AI button: a glass pill at the top left of the page, under the header
-        if (b != null && Store.aiButton) {
+        if (b != null) {
             val ai = a.hbox {
                 background = a.glass(22f); elevation = a.dpf(8f); gravity = Gravity.CENTER_VERTICAL
                 setPadding(a.dp(12), a.dp(8), a.dp(15), a.dp(8)); isClickable = true; alpha = 0f
@@ -125,7 +126,15 @@ class ReaderScreen(private val a: MainActivity, bookId: String) : Screen() {
                 put(a.icon(R.drawable.ic_ai, 0xFF5B8CFF.toInt(), 18), a.dp(18), a.dp(18), 0f, 0, 0, 7, 0)
                 put(a.text(L("Ask AI", "IA"), 14f, Th.ink, true))
                 setOnClickListener { clearSelection(); a.push(AiChatScreen(a, b.id, pct)) }
+                // a long press offers to remove the button, so it can be hidden right where it is
+                setOnLongClickListener {
+                    a.confirm(L("Hide the AI button?", "Masquer le bouton IA ?"), L("You can bring it back in Settings → AI → AI button in books.", "Vous pouvez le remettre dans Réglages → IA → Bouton IA dans les livres."), L("Hide", "Masquer")) {
+                        Store.aiButton = false; Store.saveState(); Store.flush(); aiPill?.visibility = View.GONE
+                    }
+                    true
+                }
             }
+            aiPill = ai; ai.visibility = if (Store.aiButton) View.VISIBLE else View.GONE
             root.addView(ai, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.START).also { it.leftMargin = a.dp(16); it.topMargin = a.dp(72) })
             hdr.post { (ai.layoutParams as FrameLayout.LayoutParams).topMargin = hdr.height + a.dp(8); ai.requestLayout(); ai.animate().alpha(1f).setDuration(350).start() }
         }
@@ -419,7 +428,10 @@ class ReaderScreen(private val a: MainActivity, bookId: String) : Screen() {
     private fun goTo(path: String, frag: String) { web?.evaluateJavascript("goTo(${JSONObject.quote(path)},${JSONObject.quote(frag)})", null) }
 
     override fun view(): View = root
-    override fun onShow() { visible = true; ticker.removeCallbacks(tick); ticker.postDelayed(tick, 5000) }
+    override fun onShow() {
+        aiPill?.visibility = if (Store.aiButton) View.VISIBLE else View.GONE
+        visible = true; ticker.removeCallbacks(tick); ticker.postDelayed(tick, 5000)
+    }
     override fun onHide() { visible = false; Store.flush() }
 
     override fun onDestroy() {

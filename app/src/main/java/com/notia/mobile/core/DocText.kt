@@ -32,6 +32,33 @@ object DocText {
     private val DROP = Regex("<(script|style|head|svg|math|noscript)\\b[\\s\\S]*?</\\1\\s*>", RegexOption.IGNORE_CASE)
     private val BLOCKY = setOf("p", "div", "section", "article", "tr", "table", "td", "th", "figure", "figcaption", "dt", "dd", "header", "footer", "nav", "aside", "caption", "body", "main", "center")
 
+    /**
+     * Removes what is never translated, without a regular expression over the whole text (those can overflow the stack on a book of
+     * several MB): scripts, styles, heads, svg and every <img> (a picture can be megabytes of base64 inside the page).
+     */
+    private fun clean(html: String): CharSequence {
+        val sb = StringBuilder(html.length)
+        var i = 0; val n = html.length
+        while (i < n) {
+            val lt = html.indexOf('<', i)
+            if (lt < 0) { sb.append(html, i, n); break }
+            sb.append(html, i, lt)
+            val gt = html.indexOf('>', lt)
+            if (gt < 0) break
+            val tag = html.substring(lt + 1, Math.min(gt, lt + 24)).trimStart('/').lowercase()
+            val name = tag.takeWhile { it.isLetterOrDigit() }
+            if (name == "img" || name == "image" || name == "source" || name == "br" && false) { i = gt + 1; continue }
+            if (html[lt + 1] != '/' && (name == "script" || name == "style" || name == "head" || name == "svg" || name == "noscript" || name == "math")) {
+                val close = html.indexOf("</$name", gt, ignoreCase = true)
+                if (close < 0) { i = n; continue }
+                val e = html.indexOf('>', close)
+                i = if (e < 0) n else e + 1; sb.append(' '); continue
+            }
+            sb.append(html, lt, gt + 1); i = gt + 1
+        }
+        return sb
+    }
+
     fun htmlBlocks(html: String): List<DocBlock> {
         val out = ArrayList<DocBlock>()
         val buf = StringBuilder()
@@ -46,7 +73,7 @@ object DocText {
             val kind = when { pre -> 'c'; heading > 0 -> 'h'; inLi -> if (lists.lastOrNull() == true) 'o' else 'l'; quote > 0 -> 'q'; else -> 'p' }
             out.add(DocBlock(kind, if (kind == 'h') Math.min(3, heading) else 0, t, if (kind == 'o') tag else ""))
         }
-        for (m in TOKEN.findAll(DROP.replace(html, " "))) {
+        for (m in TOKEN.findAll(clean(html))) {
             val text = m.groups[4]?.value
             if (text != null) { buf.append(if (pre) dec(text) else dec(text).replace('\n', ' ')); continue }
             val name = m.groups[2]?.value?.lowercase() ?: continue

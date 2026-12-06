@@ -1,4 +1,4 @@
-# Notia Mobile 1.2.2 (Android, native Kotlin)
+# Notia Mobile 1.2.3 (Android, native Kotlin)
 
 **Notes, library, AI study assistant, camera text reader, offline translator, dictation, tasks with alarms, password vault and Wi-Fi transfer: one private, offline-first app.**
 Native Kotlin on plain Android Views (no Compose). Package `com.notia.mobile`, Android 7.0+, English and French.
@@ -47,12 +47,17 @@ Everything is stored on the phone. Developer: Song Richard, https://srichard.sit
 * Open with Notia from any file manager, mail or chat app.
 
 ### 7. AI study assistant (Groq, free key, no credit card)
-* **Ask AI in a book:** answers from the passages of the document that matter; **and from general knowledge** when the document does not have the answer (exam paper, exercise, quiz). Every answer carries a label: *From your document*, *Not from your document · AI general knowledge* or *Document + general knowledge*.
-* A small note under each answer: *AI can be wrong, please verify your answers.* Jump to "question 3" or "page 12" directly; "Answer the questions" shortcut; Summarize the book / chapter, key points, explain simply.
-* **Beautiful answers:** real bold and italic, headings, lists, **tables with borders**, **formulas** (fractions, roots, powers, indices, Greek letters, sums and integrals, in their own centred block), code blocks with Copy.
-* Streaming answers with bouncing dots and a live status, **Stop**, **Regenerate**, Copy, **Export to Notes** (then share as PDF or Word). The button in books can be removed in Settings.
-* **AI tab (new):** ask anything, no document needed. Send a **picture** of an exam question or a scanned course page (camera scanner or gallery): it is read on the phone and explained; maths is written in LaTeX and shown formatted. Animated "thinking" states, a visible notice that this is a **free, limited model**, and a **chat history** (all stored on the phone, delete any chat).
-* Settings: model choice (GPT-OSS 120B / 20B, Qwen, Automatic), connection test, change or remove the key, show or hide the AI tab and the AI button in books.
+* **AI tab, a full chat assistant:** a time-aware greeting ("Good morning", "Bonsoir"…) with friendly prompts such as *How can I help you today?*, *Ask me anything*, *Good day, wanna do some research?*; quick actions (explain a picture, scan a page, solve step by step, help me revise).
+* **History sidebar:** swipe from the left edge or tap the menu: chats grouped by Today / Yesterday / Previous 7 days / Older, search, open, delete. Everything (chats and pictures) is stored on the phone only.
+* **Pictures:** send an exam question or a scanned course page (camera scanner or gallery). It is read on the phone and explained; a picture with no text goes to a Groq vision model.
+* **Voice prompts:** tap the microphone, speak (French or English), and the question is sent. Also in the book chat.
+* **Maths shown as real formulas:** stacked fractions, roots, powers and indices, sums, integrals, limits, matrices and cases are typeset like a textbook, inline and on their own centred line. Users never see any code. Long-press a formula to copy it.
+* **Answer length:** *Short* (straight to the point, about 80 words), *Balanced* or *Detailed* (thorough, step by step, up to 2000 words while staying in context). Change it from the chip above the message box or in AI settings; it applies to the assistant and to the book chat.
+* **Animated thinking states** ("Reading your picture…", "Working it out…", "Still working, free models can be slow…"), a visible **free, limited model** notice and a *can be wrong* note under every answer; Stop, Regenerate, Copy and **Export to Notes**.
+* **Ask AI in a book:** answers from the passages of the document that matter **and from general knowledge** when the document does not have the answer (exam paper, exercise). Each answer is labelled *From your document*, *Not from your document · AI general knowledge* or *Document + general knowledge*. Jump to "question 3" or "page 12"; "Answer the questions" shortcut; summaries.
+* Tables with borders, bold, italic, headings, lists and code blocks (with Copy) are rendered properly.
+* The AI button in books can be hidden in Settings (or by long-pressing it), and the AI tab can be switched off too.
+* Settings: model choice, connection test, change or remove the key, answer length.
 
 ### 8. Tasks with alarms
 * Type a task, pick a time in one tap (In 1 hour, Tonight, Tomorrow) or any hour; the phone **rings like an alarm** even asleep, with Done and Snooze; survives reboot and updates.
@@ -94,7 +99,18 @@ Internet (AI, model downloads, transfer), Camera (Lens), Microphone (dictation),
 * The Groq model has free limits and can be wrong; the app says so in the chats.
 * Google ML Kit downloads its language and text models through Google Play services the first time (about 30 MB per translation language); afterwards everything works offline.
 
+## App size
+The translator adds native libraries for every processor type, which pushed the APK from about 7 MB to about 70 MB. Release builds are now **split per processor** (`arm64-v8a` for almost every phone since 2017, `armeabi-v7a` for old 32-bit phones) with compressed native libraries, so each APK is a fraction of that. Install the `arm64-v8a` file unless your phone is very old.
+
 ## Changelog
+### 1.2.3
+* **Fixed the crash when translating large documents** (a 180-page DOCX): Word files are now read with a streaming parser (no pictures, no giant in-memory page), and HTML books are cleaned without heavy regular expressions.
+* **Maths typesetting engine**: formulas are drawn like a textbook instead of showing LaTeX-looking text.
+* **AI tab redesign**: time-based greeting, history sidebar (edge swipe), voice prompts, answer-length control (Short / Balanced / Detailed up to 2000 words), refined prompts.
+* The AI button in books can be hidden from the button itself (long press) as well as from Settings and updates instantly.
+* **App size**: per-ABI APKs and compressed native libraries (see above).
+* Updated About Notia and the privacy policy (camera, microphone, translation, AI tab, Telegram).
+
 ### 1.2.2
 * **Notia Lens**: OCR is now its own feature with a live camera, selectable text, copy / translate / note (and a gallery option). Lens and Translator icons added to the Notes header without changing its layout.
 * **Translator**: on-device ML Kit translation (French ⇄ English and 19 more languages), whole documents (PDF, EPUB, MOBI, DOCX, TXT) with structure and order kept, model download and translation progress, resumable 200-page jobs, saved as a separate note and exportable as PDF.

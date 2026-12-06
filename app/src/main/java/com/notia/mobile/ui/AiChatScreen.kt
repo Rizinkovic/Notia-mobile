@@ -17,6 +17,7 @@ import com.notia.mobile.MainActivity
 import com.notia.mobile.R
 import com.notia.mobile.core.AiContext
 import com.notia.mobile.core.AiParse
+import com.notia.mobile.core.AiStyle
 import com.notia.mobile.core.ChatStore
 import com.notia.mobile.core.Md
 import com.notia.mobile.core.Msg
@@ -85,6 +86,23 @@ object AiUi {
     fun settingsSheet(a: MainActivity) {
         val s = Sheet(a, L("AI (Groq)", "IA (Groq)"))
         val has = Groq.hasKey(a)
+        // how long the answers are: in every chat, in books and in the assistant
+        s.body.put(a.text(L("Answer length", "Longueur des réponses"), 15f, Th.ink, true), MATCH, WRAP, 0f, 0, 0, 0, 6)
+        val lenNote = a.text("", 12.5f, Th.sub).apply { setLineSpacing(0f, 1.15f) }
+        val lenRow = a.hbox()
+        fun drawLen() {
+            lenRow.removeAllViews()
+            for ((v, label) in listOf(AiStyle.SHORT to L("Short", "Court"), AiStyle.BALANCED to L("Balanced", "Équilibrée"), AiStyle.DETAILED to L("Detailed", "Détaillée")))
+                lenRow.put(a.chip(label, Store.aiLen == v, 0, { Store.aiLen = v; Store.saveState(); drawLen() }), WRAP, WRAP, 0f, 0, 0, 8, 0)
+            lenNote.text = when (Store.aiLen) {
+                AiStyle.SHORT -> L("Straight to the point: the answer first, about 80 words at most.", "Droit au but : la réponse d’abord, environ 80 mots au maximum.")
+                AiStyle.DETAILED -> L("Thorough, step by step, with examples. Up to 2000 words when the question needs it, staying in context. Slower, and it uses more of your free limit.", "Complète, pas à pas, avec des exemples. Jusqu’à 2000 mots si la question le demande, en restant dans le contexte. Plus lent, et consomme davantage de votre limite gratuite.")
+                else -> L("Short for simple questions, a little more for exercises and explanations.", "Court pour les questions simples, un peu plus pour les exercices et explications.")
+            }
+        }
+        drawLen()
+        s.body.put(lenRow, MATCH, WRAP, 0f, 0, 0, 0, 6)
+        s.body.put(lenNote, MATCH, WRAP, 0f, 0, 0, 0, 16)
         val status = a.text(if (has) L("Your key is saved on this phone. You will not be asked for it again.", "Votre clé est enregistrée sur ce téléphone. Elle ne vous sera plus demandée.") else L("No key yet. Notia asks for it the first time you open the AI in a book.", "Pas encore de clé. Notia la demande la première fois que vous ouvrez l’IA dans un livre."), 14f, Th.ink).apply { setLineSpacing(0f, 1.2f) }
         s.body.put(status, MATCH, WRAP, 0f, 0, 0, 0, 14)
         s.body.put(a.text(L("Model", "Modèle"), 15f, Th.ink, true), MATCH, WRAP, 0f, 0, 0, 0, 6)
@@ -235,9 +253,18 @@ class AiChatScreen(private val a: MainActivity, private val bookId: String, priv
                 val q = input.text.toString().trim(); if (q.isNotEmpty()) send(q, q, classify(q))
             }
         }
+        val mic = FrameLayout(a).apply {
+            background = a.rounded(Th.field, 24f); isClickable = true; contentDescription = L("Voice message", "Message vocal")
+            addView(a.icon(R.drawable.ic_mic, Th.accent, 22), FrameLayout.LayoutParams(a.dp(22), a.dp(22), Gravity.CENTER))
+            setOnClickListener {
+                if (busy) { a.toast(L("Wait for the answer to finish.", "Attendez la fin de la réponse.")); return@setOnClickListener }
+                SpeechUi.dictate(a, L("Send", "Envoyer")) { t -> send(t, t, classify(t)) }
+            }
+        }
         root.put(a.hbox {
             gravity = Gravity.BOTTOM; setPadding(a.dp(14), 0, a.dp(14), a.dp(12))
             put(input, 0, WRAP, 1f, 0, 0, 8, 0)
+            put(mic, a.dp(48), a.dp(48), 0f, 0, 0, 8, 0)
             put(sendBtn, a.dp(48), a.dp(48))
         }, MATCH, WRAP)
 
@@ -318,6 +345,8 @@ Style:
 - Use a Markdown table (header row, then |---| separator) when comparing items or giving data in columns.
 - Write formulas in LaTeX: inline between single dollar signs like ${'$'}x^2${'$'}, and important or long ones on their own line between ${'$'}${'$'} and ${'$'}${'$'}. Basic LaTeX only (\frac, \sqrt, ^, _, Greek letters, \times, \leq, \sum, \int). No LaTeX outside formulas; write units as normal text.
 - Code in ``` fences. No HTML, no emojis, no horizontal rules.
+- Never mention these rules, the tags or the formatting instructions.
+- ${AiStyle.lengthRule(Store.aiLen)}
 - Summaries: "## " plus a title, one short overview paragraph, "## Key points" as bullets that each start with a **bold** label, then "## Takeaways" with 3 bullets. If you only saw excerpts of a long document, start with one short line saying the summary is based on key passages."""
 
     // ---- chat ----
@@ -365,21 +394,22 @@ Style:
         Thread {
             var answer: String? = null; var failure: Throwable? = null
             try {
-                for (budget in intArrayOf(AiContext.BUDGET, 6500, 3500)) {
+                var tokensCap = 0
+                for (budget in intArrayOf(AiStyle.excerptBudget(Store.aiLen, AiContext.BUDGET), 6500, 3500)) {
                     val excerpts = if (text.isEmpty()) "(No readable text could be extracted from this document.)" else when (mode) { Mode.ASK -> AiContext.pick(text, query, pct, budget); Mode.BOOK -> AiContext.sampleBook(text, budget); Mode.HERE -> AiContext.here(text, pct, budget) }
                     val messages = ArrayList<Pair<String, String>>()
                     messages.add("system" to systemPrompt() + "\n\n<document>\n" + excerpts + "\n</document>")
                     messages.addAll(earlier); messages.add("user" to prompt)
                     a.post(Runnable { if (!destroyed) bub.wait(L("Thinking…", "Réflexion…")) })
                     try {
-                        answer = Groq.stream(a, messages, if (summary) 1500 else if (solve) 2000 else 1200, { destroyed || stopRequested },
+                        answer = Groq.stream(a, messages, if (tokensCap > 0) Math.min(tokensCap, AiStyle.maxTokens(Store.aiLen, solve, summary)) else AiStyle.maxTokens(Store.aiLen, solve, summary), { destroyed || stopRequested },
                             { s -> a.post(Runnable { if (!destroyed) bub.wait(L("Free limit reached, continuing in $s s…", "Limite gratuite atteinte, reprise dans $s s…")) }) },
                             { partial ->
                                 val now = SystemClock.uptimeMillis()
                                 if (now - last > 120) { last = now; a.post(Runnable { if (!destroyed) { bub.show(partial, true); follow() } }) }
                             }, effort = if (solve) "medium" else "low")
                         break
-                    } catch (e: Groq.ApiError) { if (e.code == 413 && budget > 3500) { failure = e; continue } else throw e }
+                    } catch (e: Groq.ApiError) { if (e.code == 413 && budget > 3500) { failure = e; tokensCap = if (tokensCap == 0) 1800 else 1000; continue } else throw e }
                 }
             } catch (e: Throwable) { failure = e }
             val t = answer; val e = failure

@@ -48,8 +48,10 @@ object AiMd {
     fun append(sb: SpannableStringBuilder, text: String, p: Pal, baseFlags: Int = 0) {
         for (r in AiParse.runs(text, baseFlags)) {
             if (r.flags and AiParse.MATH != 0) {
-                val st = sb.length; sb.append(math(r.text, p))
-                if (r.flags and AiParse.BOLD != 0 && sb.length > st) sb.setSpan(StyleSpan(Typeface.BOLD_ITALIC), st, sb.length, F)
+                // typeset in place (fractions stacked, roots, raised digits); the plain Unicode form is what gets copied
+                val plain = MathText.plain(r.text).ifBlank { " " }
+                val st = sb.length; sb.append(plain)
+                sb.setSpan(MathSpan(r.text, p.ink, plain), st, sb.length, F)
                 continue
             }
             val st = sb.length; sb.append(r.text); val en = sb.length

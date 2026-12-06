@@ -129,9 +129,89 @@ object DocExtract {
         return out
     }
 
+    /**
+     * Word documents are read straight from word/document.xml with a streaming parser: paragraph after paragraph, no pictures, no
+     * giant HTML string. A 180-page document needs a few MB of memory this way instead of hundreds.
+     */
+    private fun docx(file: File, progress: (Int, Int) -> Unit, cancelled: () -> Boolean): List<DocBlock> {
+        val out = ArrayList<DocBlock>()
+        java.util.zip.ZipFile(file).use { z ->
+            // which list ids are numbered (1, 2, 3) rather than bulleted
+            val ordered = HashSet<String>()
+            z.getEntry("word/numbering.xml")?.let { e ->
+                try {
+                    val p = android.util.Xml.newPullParser(); p.setInput(z.getInputStream(e), "UTF-8")
+                    val absFmt = HashMap<String, String>(); val numAbs = HashMap<String, String>()
+                    var abs = ""; var num = ""; var lvl0 = false
+                    var ev = p.eventType
+                    while (ev != org.xmlpull.v1.XmlPullParser.END_DOCUMENT) {
+                        if (ev == org.xmlpull.v1.XmlPullParser.START_TAG) when (p.name) {
+                            "abstractNum" -> { abs = p.getAttributeValue(null, "abstractNumId") ?: ""; lvl0 = false }
+                            "lvl" -> lvl0 = (p.getAttributeValue(null, "ilvl") ?: "0") == "0"
+                            "numFmt" -> if (lvl0 && abs.isNotEmpty() && !absFmt.containsKey(abs)) absFmt[abs] = p.getAttributeValue(null, "val") ?: ""
+                            "num" -> num = p.getAttributeValue(null, "numId") ?: ""
+                            "abstractNumId" -> if (num.isNotEmpty()) numAbs[num] = p.getAttributeValue(null, "val") ?: ""
+                        }
+                        ev = p.next()
+                    }
+                    for ((n, a) in numAbs) if (absFmt[a] == "decimal" || absFmt[a] == "lowerLetter" || absFmt[a] == "upperLetter" || absFmt[a] == "lowerRoman" || absFmt[a] == "upperRoman") ordered.add(n)
+                } catch (e: Throwable) {}
+            }
+            val entry = z.getEntry("word/document.xml") ?: throw IllegalStateException("empty")
+            val total = Math.max(1L, entry.size)
+            val p = android.util.Xml.newPullParser(); p.setInput(z.getInputStream(entry), "UTF-8")
+            val sb = StringBuilder()
+            var style = ""; var numId = ""; var inText = false; var inPara = false; var inPPr = false
+            var counter = 0; var lastNum = ""; var paras = 0
+            fun finish() {
+                val t = sb.toString().replace(Regex("[\\s\\u00A0]+"), " ").trim(); sb.setLength(0)
+                if (t.isNotEmpty()) {
+                    val st = style.lowercase().replace(" ", "")
+                    val h = Regex("^(heading|titre|title)(\\d)?").find(st)
+                    when {
+                        h != null -> { counter = 0; lastNum = ""; out.add(DocBlock('h', if (h.groupValues[1] == "title") 1 else (h.groupValues[2].toIntOrNull() ?: 1).coerceIn(1, 3), t)) }
+                        numId.isNotEmpty() && numId != "0" -> {
+                            if (numId in ordered) { if (lastNum != numId) counter = 0; counter++; lastNum = numId; out.add(DocBlock('o', 0, t, counter.toString())) }
+                            else { lastNum = ""; out.add(DocBlock('l', 0, t)) }
+                        }
+                        st.startsWith("listparagraph") -> { lastNum = ""; out.add(DocBlock('l', 0, t)) }
+                        else -> { counter = 0; lastNum = ""; out.add(DocBlock('p', 0, t)) }
+                    }
+                }
+                style = ""; numId = ""
+            }
+            var ev = p.eventType
+            while (ev != org.xmlpull.v1.XmlPullParser.END_DOCUMENT) {
+                when (ev) {
+                    org.xmlpull.v1.XmlPullParser.START_TAG -> when (p.name) {
+                        "p" -> { inPara = true; style = ""; numId = ""; sb.setLength(0) }
+                        "pPr" -> inPPr = true
+                        "pStyle" -> if (inPPr) style = p.getAttributeValue(null, "val") ?: ""
+                        "numId" -> if (inPPr) numId = p.getAttributeValue(null, "val") ?: ""
+                        "t" -> inText = true
+                        "tab", "br", "cr" -> if (inPara) sb.append(' ')
+                    }
+                    org.xmlpull.v1.XmlPullParser.TEXT -> if (inText && inPara) sb.append(p.text)
+                    org.xmlpull.v1.XmlPullParser.END_TAG -> when (p.name) {
+                        "t" -> inText = false
+                        "pPr" -> inPPr = false
+                        "p" -> { inPara = false; finish(); paras++
+                            if (paras % 200 == 0) { if (cancelled()) throw Tr.Fail("cancelled", "cancelled"); progress(paras, 0) } }
+                    }
+                }
+                ev = p.next()
+            }
+            if (total < 0) progress(0, 0)
+        }
+        return out
+    }
+
     /** Blocking (worker thread). [progress] gets (page, pages) for PDFs; [cancelled] is polled between pages. */
     fun read(ctx: Context, file: File, kind: String, progress: (Int, Int) -> Unit, cancelled: () -> Boolean): List<DocBlock> {
         if (kind == "txt") return DocText.textBlocks(decodeText(file.readBytes()))
+        if (kind == "docx") {
+            try { val r = docx(file, progress, cancelled); if (r.any { it.translatable }) return r } catch (e: Tr.Fail) { throw e } catch (e: Throwable) {}
+        }
         if (kind != "pdf") {
             val tb = openTextBook(kind, file)
             try { return DocText.htmlBlocks(tb.contentHtml()) } finally { tb.close() }

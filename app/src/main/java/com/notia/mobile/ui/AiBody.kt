@@ -69,12 +69,13 @@ class AiBody(private val a: MainActivity, private val pal: AiMd.Pal, private val
         }, MATCH, WRAP)
     }
 
+    /** A display equation on its own line, typeset like a textbook and centred (it scrolls sideways when it is wider than the screen). */
     private fun formulaView(f: AiParse.Formula): View = HorizontalScrollView(a).apply {
-        isHorizontalScrollBarEnabled = false; overScrollMode = OVER_SCROLL_NEVER
+        isHorizontalScrollBarEnabled = false; overScrollMode = OVER_SCROLL_NEVER; isFillViewport = true
         background = a.rounded(pal.codeBg, 12f)
-        addView(a.text(AiMd.math(f.latex, pal, 1.12f), 17f, Th.ink).apply {
-            gravity = Gravity.CENTER; setPadding(a.dp(16), a.dp(12), a.dp(16), a.dp(12)); setLineSpacing(0f, 1.3f); setTextIsSelectable(true)
-        }, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.CENTER))
+        val px = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, 19f, a.resources.displayMetrics)
+        addView(MathView(a, f.latex, px, Th.ink), FrameLayout.LayoutParams(WRAP, WRAP, Gravity.CENTER))
+        setOnLongClickListener { (a.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Notia", com.notia.mobile.core.MathText.plain(f.latex))); a.toast(L("Formula copied.", "Formule copiée.")); true }
     }
 
     private fun Store_dark() = com.notia.mobile.core.Store.dark

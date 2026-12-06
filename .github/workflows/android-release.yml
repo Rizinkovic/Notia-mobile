@@ -55,23 +55,26 @@ jobs:
           NOTIA_KEY_PASSWORD: ${{ secrets.NOTIA_KEY_PASSWORD }}
         run: gradle :app:assembleRelease --no-daemon --stacktrace
 
-      - name: Verify and name the APK
+      - name: Verify and name the APKs
         id: apk
         run: |
-          SRC=app/build/outputs/apk/release/app-release.apk
           APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
-          "$APKSIGNER" verify --verbose "$SRC" | head -5
           VERSION=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
-          NAME="Notia-${VERSION}-build${GITHUB_RUN_NUMBER}.apk"
-          cp "$SRC" "$NAME"
-          echo "name=$NAME" >> "$GITHUB_OUTPUT"
-          echo "### $NAME" >> "$GITHUB_STEP_SUMMARY"
-          echo "Size: $(du -h "$NAME" | cut -f1)" >> "$GITHUB_STEP_SUMMARY"
+          mkdir -p dist
+          for SRC in app/build/outputs/apk/release/*.apk; do
+            ABI=$(basename "$SRC" .apk | sed 's/^app-//; s/-release$//')
+            "$APKSIGNER" verify --verbose "$SRC" | head -3
+            NAME="Notia-${VERSION}-build${GITHUB_RUN_NUMBER}-${ABI}.apk"
+            cp "$SRC" "dist/$NAME"
+            echo "- $NAME: $(du -h "dist/$NAME" | cut -f1)" >> "$GITHUB_STEP_SUMMARY"
+          done
+          echo "Most phones need the arm64-v8a file; old 32-bit phones need armeabi-v7a." >> "$GITHUB_STEP_SUMMARY"
+          ls -la dist
 
       - uses: actions/upload-artifact@v4
         with:
           name: Notia-release-apk
-          path: ${{ steps.apk.outputs.name }}
+          path: dist/*.apk
           if-no-files-found: error
 
       - name: Publish GitHub release
@@ -79,5 +82,5 @@ jobs:
         with:
           tag_name: android-build-${{ github.run_number }}
           name: Notia Android build ${{ github.run_number }}
-          body: Release APK built from `${{ github.sha }}`. Install it on Android 7.0 or newer.
-          files: ${{ steps.apk.outputs.name }}
+          body: Release APKs built from `${{ github.sha }}`. Install it on Android 7.0 or newer. Most phones need the arm64-v8a file; old 32-bit phones need armeabi-v7a.
+          files: dist/*.apk

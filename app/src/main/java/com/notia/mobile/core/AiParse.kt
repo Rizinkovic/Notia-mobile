@@ -162,6 +162,9 @@ object AiParse {
 
     private fun alignOf(c: String): Int { val t = c.trim(); val l = t.startsWith(":"); val r = t.endsWith(":"); return if (l && r) 1 else if (r) 2 else 0 }
 
+    private val BARE_LATEX = Regex("\\\\(frac|dfrac|sqrt|sum|int|prod|lim|begin|left|cdot|times|leq|geq|neq|alpha|beta|theta|pi|infty|text)\\b")
+    private val PROSE = Regex("[A-Za-zÀ-ÿ]{3,}\\s+[A-Za-zÀ-ÿ]{3,}\\s+[A-Za-zÀ-ÿ]{3,}")
+
     fun segments(md: String): List<Seg> {
         val lines = md.replace("\r\n", "\n").replace('\r', '\n').split('\n')
         val out = ArrayList<Seg>(); val text = StringBuilder()
@@ -201,6 +204,8 @@ object AiParse {
                 val fixed = rows.map { r -> if (r.size == w) r else if (r.size > w) r.take(w) else r + List(w - r.size) { "" } }
                 out.add(Table(fixed, List(w) { al.getOrElse(it) { 0 } })); i = k; continue
             }
+            // a line of bare LaTeX the model forgot to put between $$ (no words around it): show it as an equation too
+            if (t.length in 6..400 && !t.contains('$') && BARE_LATEX.containsMatchIn(t) && !PROSE.containsMatchIn(t)) { flushText(); out.add(Formula(t)); i++; continue }
             text.append(line).append('\n'); i++
         }
         flushText()
@@ -276,7 +281,7 @@ object MathText {
     /** [pos]: 0 normal, 1 superscript, -1 subscript. */
     class MRun(val text: String, val pos: Int)
 
-    private val SYM = mapOf(
+    internal val SYM = mapOf(
         "alpha" to "α", "beta" to "β", "gamma" to "γ", "delta" to "δ", "epsilon" to "ε", "varepsilon" to "ε", "zeta" to "ζ", "eta" to "η", "theta" to "θ", "vartheta" to "ϑ",
         "iota" to "ι", "kappa" to "κ", "lambda" to "λ", "mu" to "μ", "nu" to "ν", "xi" to "ξ", "pi" to "π", "rho" to "ρ", "sigma" to "σ", "tau" to "τ", "upsilon" to "υ",
         "phi" to "φ", "varphi" to "φ", "chi" to "χ", "psi" to "ψ", "omega" to "ω",

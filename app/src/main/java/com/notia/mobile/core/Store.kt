@@ -52,6 +52,7 @@ object Store {
     var toolsAll = false         // editor toolbar: false = basics only, true = every tool
     var notifAsked = false       // the first-launch notification prompt was shown
     var aiModel = ""             // AI model the user picked (empty = automatic)
+    var aiLen = 1                // answer length: 0 straight to the point, 1 balanced, 2 detailed (up to 2000 words)
     var aiButton = true          // the "Ask AI" pill inside books (Settings can remove it)
     var aiTab = true             // the AI assistant tab (free questions, pictures, chat history)
     var speechLang = "auto"      // dictation language: auto (app language), en or fr
@@ -96,7 +97,7 @@ object Store {
         (readJson(File(dir, "state.json")) as? JSONObject)?.let { s ->
             lang = s.optString("lang", lang); dark = s.optBoolean("dark", true)
             remInactive = s.optBoolean("remInactive", true); remBooks = s.optBoolean("remBooks", true); readTotal = s.optLong("readTotal", -1L)
-            aiModel = s.optString("aiModel", ""); aiButton = s.optBoolean("aiButton", true); aiTab = s.optBoolean("aiTab", true)
+            aiModel = s.optString("aiModel", ""); aiLen = s.optInt("aiLen", 1).coerceIn(0, 2); aiButton = s.optBoolean("aiButton", true); aiTab = s.optBoolean("aiTab", true)
             speechLang = s.optString("speechLang", "auto"); trSrc = s.optString("trSrc", "fr"); trDst = s.optString("trDst", "en")
             textZoom = s.optDouble("textZoom", 1.0).toFloat().coerceIn(0.6f, 3.0f); toolsAll = s.optBoolean("toolsAll", false); notifAsked = s.optBoolean("notifAsked", false); lastOpen = s.optLong("lastOpen", 0L)
             s.optJSONArray("cats")?.let { a -> for (i in 0 until a.length()) a.getJSONObject(i).let { cats.add(Cat(it.getString("id"), it.getString("name"), it.optString("color", CAT_COLORS[0]))) } }
@@ -211,7 +212,7 @@ object Store {
         for (k in dirty) when {
             k == "state" -> jobs.add(File(dir, "state.json") to JSONObject().put("lang", lang).put("dark", dark)
                 .put("remInactive", remInactive).put("remBooks", remBooks).put("textZoom", textZoom.toDouble())
-                .put("toolsAll", toolsAll).put("notifAsked", notifAsked).put("lastOpen", lastOpen).put("readTotal", readTotal).put("aiModel", aiModel).put("aiButton", aiButton).put("aiTab", aiTab)
+                .put("toolsAll", toolsAll).put("notifAsked", notifAsked).put("lastOpen", lastOpen).put("readTotal", readTotal).put("aiModel", aiModel).put("aiLen", aiLen).put("aiButton", aiButton).put("aiTab", aiTab)
                 .put("speechLang", speechLang).put("trSrc", trSrc).put("trDst", trDst)
                 .put("cats", JSONArray().also { a -> cats.forEach { a.put(JSONObject().put("id", it.id).put("name", it.name).put("color", it.color)) } }).toString())
             k == "tasks" -> jobs.add(File(dir, "tasks.json") to JSONArray().also { a -> tasks.forEach { a.put(JSONObject().put("id", it.id).put("title", it.title).put("due", it.due ?: JSONObject.NULL).put("done", it.done).put("armed", it.armed)) } }.toString())
