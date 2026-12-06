@@ -23,6 +23,7 @@ import com.notia.mobile.core.DocBlock
 import com.notia.mobile.core.DocText
 import com.notia.mobile.core.Store
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
+import com.tom_roush.pdfbox.io.MemoryUsageSetting
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.text.PDFTextStripper
 import com.tom_roush.pdfbox.text.TextPosition
@@ -57,9 +58,11 @@ object Tr {
     fun download(code: String) { try { Tasks.await(mgr.download(model(code), DownloadConditions.Builder().build()), 20, TimeUnit.MINUTES) } catch (e: Throwable) { throw Fail("network", e.message ?: "download") } }
     fun delete(code: String) { try { Tasks.await(mgr.deleteDownloadedModel(model(code)), 30, TimeUnit.SECONDS) } catch (e: Throwable) {} }
 
-    class Engine(val src: String, val dst: String) {
+    /** Sentences already translated, shared by the engines of one job (repeated headers, "Chapter", legal lines... are translated once). */
+    fun newCache(): MutableMap<String, String> = java.util.Collections.synchronizedMap(object : LinkedHashMap<String, String>(512, 0.75f, true) { override fun removeEldestEntry(e: MutableMap.MutableEntry<String, String>?) = size > 20000 })
+
+    class Engine(val src: String, val dst: String, private val cache: MutableMap<String, String> = newCache()) {
         private val tr: Translator = Translation.getClient(TranslatorOptions.Builder().setSourceLanguage(src).setTargetLanguage(dst).build())
-        private val cache = object : LinkedHashMap<String, String>(256, 0.75f, true) { override fun removeEldestEntry(e: MutableMap.MutableEntry<String, String>?) = size > 4000 }
         @Volatile var ready = false
 
         /** Downloads the models if needed, waiting in small steps so that [cancelled] works. [tick] gets the seconds waited. Blocking. */
@@ -82,6 +85,42 @@ object Tr {
             return r
         }
 
+        /**
+         * Several short paragraphs in ONE call (the model's start-up cost is paid once instead of per paragraph, which is what makes a long
+         * document slow). The paragraphs are joined by line breaks and split back; if the model changed the number of lines, each paragraph
+         * is translated on its own, so the result is always the right paragraph in the right place.
+         */
+        fun batch(items: List<String>, cancelled: () -> Boolean = { false }): List<String> {
+            val res = arrayOfNulls<String>(items.size); val miss = ArrayList<Int>()
+            for ((i, t) in items.withIndex()) { val c = cache[t]; if (c != null) res[i] = c else miss.add(i) }
+            if (miss.size == 1) res[miss[0]] = text(items[miss[0]], cancelled)
+            else if (miss.size > 1) {
+                if (cancelled()) throw Fail("cancelled", "cancelled")
+                var ok = false
+                try {
+                    val parts = one(miss.joinToString("\n") { items[it].replace('\n', ' ') }).split('\n')
+                    if (parts.size == miss.size && miss.indices.all { parts[it].isNotBlank() }) {
+                        for ((k, i) in miss.withIndex()) { res[i] = parts[k].trim(); cache[items[i]] = res[i]!! }
+                        ok = true
+                    }
+                } catch (e: Fail) { if (e.kind == "cancelled") throw e }
+                if (!ok) for (i in miss) res[i] = text(items[i], cancelled)
+            }
+            return res.map { it ?: "" }
+        }
+
+        /**
+         * Several short paragraphs in ONE call (each call has a fixed cost, so a book of thousands of paragraphs is several times faster).
+         * Returns one translation per part, or null when the model did not keep the line breaks: the caller then translates one by one.
+         */
+        fun batch(parts: List<String>): List<String>? {
+            val joined = parts.joinToString("\n")
+            if (joined.length > 800 || parts.any { it.contains('\n') }) return null
+            val r = one(joined)
+            val lines = r.split('\n')
+            return if (lines.size == parts.size && lines.none { it.isBlank() }) lines else null
+        }
+
         /** A text of any length: paragraphs ("\n") are kept, long ones are cut after sentences. */
         fun text(t: String, cancelled: () -> Boolean = { false }): String {
             val sb = StringBuilder()
@@ -89,7 +128,7 @@ object Tr {
                 if (i > 0) sb.append('\n')
                 if (para.isBlank()) continue
                 val out = ArrayList<String>()
-                for (c in DocText.chunks(para)) { if (cancelled()) throw Fail("cancelled", "cancelled"); out.add(if (c.any { it.isLetter() }) one(c) else c) }
+                for (c in DocText.chunks(para, 1000)) { if (cancelled()) throw Fail("cancelled", "cancelled"); out.add(if (c.any { it.isLetter() }) one(c) else c) }
                 sb.append(out.joinToString(" "))
             }
             return sb.toString()
@@ -161,7 +200,7 @@ object DocExtract {
             val total = Math.max(1L, entry.size)
             val p = android.util.Xml.newPullParser(); p.setInput(z.getInputStream(entry), "UTF-8")
             val sb = StringBuilder()
-            var style = ""; var numId = ""; var inText = false; var inPara = false; var inPPr = false
+            var style = ""; var numId = ""; var inText = false; var inPara = false; var inPPr = false; var fallback = 0
             var counter = 0; var lastNum = ""; var paras = 0
             fun finish() {
                 val t = sb.toString().replace(Regex("[\\s\\u00A0]+"), " ").trim(); sb.setLength(0)
@@ -188,20 +227,61 @@ object DocExtract {
                         "pPr" -> inPPr = true
                         "pStyle" -> if (inPPr) style = p.getAttributeValue(null, "val") ?: ""
                         "numId" -> if (inPPr) numId = p.getAttributeValue(null, "val") ?: ""
+                        "Fallback" -> fallback++
                         "t" -> inText = true
-                        "tab", "br", "cr" -> if (inPara) sb.append(' ')
+                        "tab", "br", "cr" -> if (inPara && fallback == 0) sb.append(' ')
                     }
-                    org.xmlpull.v1.XmlPullParser.TEXT -> if (inText && inPara) sb.append(p.text)
+                    org.xmlpull.v1.XmlPullParser.TEXT -> if (inText && inPara && fallback == 0) sb.append(p.text)
                     org.xmlpull.v1.XmlPullParser.END_TAG -> when (p.name) {
+                        "Fallback" -> fallback = Math.max(0, fallback - 1)
                         "t" -> inText = false
                         "pPr" -> inPPr = false
-                        "p" -> { inPara = false; finish(); paras++
+                        "p" -> { inPara = false; if (fallback == 0) finish() else sb.setLength(0); paras++
                             if (paras % 200 == 0) { if (cancelled()) throw Tr.Fail("cancelled", "cancelled"); progress(paras, 0) } }
                     }
                 }
                 ev = p.next()
             }
-            if (total < 0) progress(0, 0)
+        }
+        return out
+    }
+
+    /**
+     * An EPUB is read chapter after chapter straight from its zip, following the reading order: no table of contents, no cover, no
+     * pictures, no giant joined page. Memory stays at one chapter whatever the size of the book.
+     */
+    private fun epub(file: File, progress: (Int, Int) -> Unit, cancelled: () -> Boolean): List<DocBlock> {
+        val out = ArrayList<DocBlock>()
+        java.util.zip.ZipFile(file).use { z ->
+            fun read(path: String): ByteArray? { val e = z.getEntry(path) ?: z.getEntry(java.net.URLDecoder.decode(path, "UTF-8")) ?: return null; return z.getInputStream(e).use { it.readBytes() } }
+            val cont = read("META-INF/container.xml") ?: throw IllegalStateException("container")
+            var opf = ""
+            run {
+                val p = android.util.Xml.newPullParser(); p.setInput(java.io.ByteArrayInputStream(cont), null)
+                var ev = p.eventType
+                while (ev != org.xmlpull.v1.XmlPullParser.END_DOCUMENT) { if (ev == org.xmlpull.v1.XmlPullParser.START_TAG && p.name == "rootfile" && opf.isEmpty()) opf = p.getAttributeValue(null, "full-path") ?: ""; ev = p.next() }
+            }
+            if (opf.isEmpty()) throw IllegalStateException("opf")
+            val manifest = HashMap<String, String>(); val types = HashMap<String, String>(); val spine = ArrayList<String>()
+            val p = android.util.Xml.newPullParser(); p.setInput(java.io.ByteArrayInputStream(read(opf) ?: throw IllegalStateException("opf")), null)
+            var ev = p.eventType
+            while (ev != org.xmlpull.v1.XmlPullParser.END_DOCUMENT) {
+                if (ev == org.xmlpull.v1.XmlPullParser.START_TAG) when (p.name) {
+                    "item" -> { val id = p.getAttributeValue(null, "id") ?: ""; manifest[id] = p.getAttributeValue(null, "href") ?: ""; types[id] = p.getAttributeValue(null, "media-type") ?: "" }
+                    "itemref" -> p.getAttributeValue(null, "idref")?.let { spine.add(it) }
+                }
+                ev = p.next()
+            }
+            val base = if ('/' in opf) opf.substringBeforeLast('/') + "/" else ""
+            val chapters = spine.filter { (types[it] ?: "").contains("html") || (types[it] ?: "").contains("xml") }
+            for ((i, id) in chapters.withIndex()) {
+                if (cancelled()) throw Tr.Fail("cancelled", "cancelled")
+                progress(i + 1, chapters.size)
+                val href = (manifest[id] ?: continue).substringBefore('#')
+                val path = try { java.net.URI(base.replace(" ", "%20")).resolve(href.replace(" ", "%20")).path.removePrefix("/") } catch (e: Exception) { base + href }
+                val bytes = read(path) ?: read(base + href) ?: continue
+                out.addAll(DocText.htmlBlocks(decodeText(bytes)))
+            }
         }
         return out
     }
@@ -209,6 +289,9 @@ object DocExtract {
     /** Blocking (worker thread). [progress] gets (page, pages) for PDFs; [cancelled] is polled between pages. */
     fun read(ctx: Context, file: File, kind: String, progress: (Int, Int) -> Unit, cancelled: () -> Boolean): List<DocBlock> {
         if (kind == "txt") return DocText.textBlocks(decodeText(file.readBytes()))
+        if (kind == "epub") {
+            try { val r = epub(file, progress, cancelled); if (r.any { it.translatable }) return r } catch (e: Tr.Fail) { throw e } catch (e: Throwable) {}
+        }
         if (kind == "docx") {
             try { val r = docx(file, progress, cancelled); if (r.any { it.translatable }) return r } catch (e: Tr.Fail) { throw e } catch (e: Throwable) {}
         }
@@ -219,7 +302,7 @@ object DocExtract {
         PDFBoxResourceLoader.init(ctx.applicationContext)
         val pages = ArrayList<List<DocText.PLine>>(); val pageH = ArrayList<Float>()
         val ocrText = HashMap<Int, String>()
-        PDDocument.load(file).use { d ->
+        PDDocument.load(file, MemoryUsageSetting.setupMixed(24L * 1024 * 1024)).use { d ->
             val n = d.numberOfPages
             var ocrLeft = OCR_PAGES
             for (i in 0 until n) {

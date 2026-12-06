@@ -104,6 +104,9 @@ The translator adds native libraries for every processor type, which pushed the 
 
 ## Changelog
 ### 1.2.3
+* **Much faster document translation**: neighbouring paragraphs are translated together in one call (if the model ever changes the line count, each paragraph is redone alone, so order and content stay exact), repeated sentences are translated once, two translators run side by side on phones with enough memory, and Word / EPUB / PDF files are read chapter by chapter or page by page with no pictures and little memory, whatever their size.
+* New loading screen with the animated logo and **Made by Song Richard**.
+* **Large operations no longer freeze, restart or slow the app**: a 3000-paragraph translation can be exported to PDF in about a second (the PDF writer now folds typographic characters such as narrow spaces, arrows and ligatures into plain look-alikes and caps picture fallbacks, which used to eat all the memory); notes work out their text only when needed, so a huge note no longer slows the start of the app or the search; opening a very large note first offers PDF / Word export instead of loading a slow editor; the finished translation is saved on the main thread; the old "print through a web page" fallback is disabled for huge notes. New button: **Read as PDF in my library**.
 * **Fixed the crash when translating large documents** (a 180-page DOCX): Word files are now read with a streaming parser (no pictures, no giant in-memory page), and HTML books are cleaned without heavy regular expressions.
 * **Maths typesetting engine**: formulas are drawn like a textbook instead of showing LaTeX-looking text.
 * **AI tab redesign**: time-based greeting, history sidebar (edge swipe), voice prompts, answer-length control (Short / Balanced / Detailed up to 2000 words), refined prompts.

@@ -16,7 +16,10 @@ import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.ImageView
+import android.graphics.Typeface
+import android.widget.LinearLayout
 import android.widget.ProgressBar
+import android.widget.TextView
 import com.notia.mobile.core.Store
 import com.notia.mobile.sys.MainActivityLike
 import com.notia.mobile.sys.Reminders
@@ -71,17 +74,39 @@ class MainActivity : Activity(), MainActivityLike {
         val t0 = System.currentTimeMillis()
         Thread {
             Store.ensureLoaded(applicationContext)
-            val wait = Math.max(0L, 700 - (System.currentTimeMillis() - t0))
+            val wait = Math.max(0L, 1400 - (System.currentTimeMillis() - t0))
             ui.postDelayed({ if (!isFinishing) { applyBars(); start(0); openPending(); offerNotifications() } }, wait)
         }.start()
     }
 
     private fun showLoading() {
         root.setBackgroundColor(0xFF14121C.toInt())
+        val fr = Store.lang == "fr"
         val box = FrameLayout(this)
-        box.addView(ImageView(this).apply { setImageResource(R.drawable.logo) }, FrameLayout.LayoutParams(dp(96), dp(96), Gravity.CENTER))
-        box.addView(ProgressBar(this).apply { isIndeterminate = true }, FrameLayout.LayoutParams(dp(28), dp(28), Gravity.CENTER).also { it.topMargin = dp(120) })
+        // the logo eases in, with the name under it
+        val logo = ImageView(this).apply { setImageResource(R.drawable.logo); alpha = 0f; scaleX = 0.85f; scaleY = 0.85f }
+        val name = TextView(this).apply {
+            text = "Notia"; setTextColor(0xFFFFFFFF.toInt()); textSize = 30f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            letterSpacing = 0.04f; gravity = Gravity.CENTER; alpha = 0f
+        }
+        val bar = ProgressBar(this).apply { isIndeterminate = true; alpha = 0f }
+        box.addView(logo, FrameLayout.LayoutParams(dp(96), dp(96), Gravity.CENTER).also { it.bottomMargin = dp(56) })
+        box.addView(name, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.CENTER).also { it.topMargin = dp(84) })
+        box.addView(bar, FrameLayout.LayoutParams(dp(26), dp(26), Gravity.CENTER).also { it.topMargin = dp(150) })
+        // the credit, at the bottom: a thin accent line, "Made by", then the name
+        val credit = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; alpha = 0f
+            addView(View(this@MainActivity).apply { setBackgroundColor(0xFF8B6CF6.toInt()) }, LinearLayout.LayoutParams(dp(28), dp(2)).also { it.bottomMargin = dp(12) })
+            addView(TextView(this@MainActivity).apply { text = if (fr) "Créé par" else "Made by"; setTextColor(0xFF8E89A6.toInt()); textSize = 12f; letterSpacing = 0.2f; gravity = Gravity.CENTER })
+            addView(TextView(this@MainActivity).apply { text = "Song Richard"; setTextColor(0xFFFFFFFF.toInt()); textSize = 17f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD); letterSpacing = 0.08f; gravity = Gravity.CENTER },
+                LinearLayout.LayoutParams(WRAP, WRAP).also { it.topMargin = dp(3) })
+        }
+        box.addView(credit, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).also { it.bottomMargin = dp(44) })
         root.addView(box, FrameLayout.LayoutParams(MATCH, MATCH))
+        logo.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(520).start()
+        name.animate().alpha(1f).setStartDelay(160).setDuration(480).start()
+        bar.animate().alpha(1f).setStartDelay(420).setDuration(400).start()
+        credit.animate().alpha(1f).setStartDelay(320).setDuration(600).start()
     }
 
     /** Status and navigation bar colours follow the in-app theme. */

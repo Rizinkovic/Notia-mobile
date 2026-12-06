@@ -94,6 +94,8 @@ class TranslateScreen(private val a: MainActivity, initial: String? = null, priv
         root.put(langBar, MATCH, WRAP, 0f, 20, 0, 20, 12)
         drawLangs()
         root.put(a.vscroll { setPadding(a.dp(20), 0, a.dp(20), a.dp(40)); put(content) }, MATCH, 0, 1f)
+        // leftovers of earlier jobs: staged copies after an hour, progress files after a week
+        try { val now = System.currentTimeMillis(); dir().listFiles()?.forEach { f -> if ((f.name.startsWith("src_") && now - f.lastModified() > 3_600_000L) || (f.name.startsWith("ck_") && now - f.lastModified() > 7L * 86_400_000L)) f.delete() } } catch (e: Throwable) {}
         drawContent()
         if (preBook != null) stage(android.net.Uri.fromFile(Store.bookFile(preBook)))
         if (!initial.isNullOrBlank()) {
@@ -293,7 +295,7 @@ class TranslateScreen(private val a: MainActivity, initial: String? = null, priv
         phase.text = L("Reading the document…", "Lecture du document…"); detail.text = ""; line.fraction = 0f; line.visibility = View.GONE; indet.setBusy(true)
         val from = src; val to = dst
         Thread {
-            var note: Note? = null; var err: String? = null; var words = 0; var skipped = 0
+            var html: String? = null; var noteTitle = ""; var err: String? = null; var words = 0; var skipped = 0
             val eng = Tr.Engine(from, to)
             try {
                 val blocks = DocExtract.read(a, s.first, s.second, { i, n -> if (i % 5 == 0 || i == n) a.post(Runnable { if (!destroyed) detail.text = L("Reading page $i of $n…", "Lecture de la page $i sur $n…") }) }, { cancelled || destroyed })
@@ -305,31 +307,76 @@ class TranslateScreen(private val a: MainActivity, initial: String? = null, priv
                 val ck = ckpt(s); val done = HashMap<Int, String>()
                 try { if (ck.exists()) ck.forEachLine { l -> val k = l.indexOf('\t'); if (k > 0) l.substring(0, k).toIntOrNull()?.let { done[it] = unesc(l.substring(k + 1)) } } } catch (e: Throwable) {}
                 val total = blocks.sumOf { if (it.translatable) it.text.length.toLong() else 0L }.coerceAtLeast(1L)
-                val texts = ArrayList<String>(blocks.size)
-                var doneChars = 0L; var last = 0L; val t0 = SystemClock.uptimeMillis(); var fresh = 0L
+                val texts = arrayOfNulls<String>(blocks.size)
+                val doneChars = java.util.concurrent.atomic.AtomicLong(0); val freshChars = java.util.concurrent.atomic.AtomicLong(0)
+                val doneBlocks = java.util.concurrent.atomic.AtomicInteger(0); val skippedN = java.util.concurrent.atomic.AtomicInteger(0)
+                val stop = java.util.concurrent.atomic.AtomicBoolean(false)
+                var fatal: Tr.Fail? = null
+                val t0 = SystemClock.uptimeMillis()
                 val out = try { ck.bufferedWriter().also { w -> done.forEach { (i, t) -> w.write("$i\t${esc(t)}\n") }; w.flush() } } catch (e: Throwable) { null }
-                a.post(Runnable { if (!destroyed) { phase.text = L("Translating…", "Traduction…"); indet.setBusy(false); line.visibility = View.VISIBLE } })
+
+                // what is left to do: paragraphs without letters and paragraphs finished earlier are settled at once
+                val todo = ArrayList<Int>()
                 for ((i, b) in blocks.withIndex()) {
-                    if (cancelled || destroyed) throw Tr.Fail("cancelled", "cancelled")
-                    val t: String
-                    if (!b.translatable) { t = b.text }
-                    else {
-                        val prev = done[i]
-                        if (prev != null) t = prev
-                        else {
-                            t = try { eng.text(b.text) { cancelled || destroyed } } catch (e: Tr.Fail) { if (e.kind == "cancelled") throw e; skipped++; b.text }      // one stubborn paragraph stays as it was instead of ending the job
-                            try { out?.write("$i\t${esc(t)}\n") } catch (e: Throwable) {}
-                            fresh += b.text.length
-                        }
-                        words += b.text.split(' ').size
-                    }
-                    texts.add(t); if (b.translatable) doneChars += b.text.length
+                    if (!b.translatable) { texts[i] = b.text; doneBlocks.incrementAndGet(); continue }
+                    words += b.text.split(' ').size
+                    val prev = done[i]
+                    if (prev != null) { texts[i] = prev; doneChars.addAndGet(b.text.length.toLong()); doneBlocks.incrementAndGet() } else todo.add(i)
+                }
+                // neighbouring short paragraphs travel together in one call to the translator
+                val batches = ArrayList<IntArray>(); var cur = ArrayList<Int>(); var curLen = 0
+                fun closeBatch() { if (cur.isNotEmpty()) { batches.add(cur.toIntArray()); cur = ArrayList(); curLen = 0 } }
+                for (i in todo) {
+                    val len = blocks[i].text.length
+                    if (blocks[i].text.contains('\n') || len > 900) { closeBatch(); batches.add(intArrayOf(i)); continue }
+                    if (cur.isNotEmpty() && (curLen + len > 1100 || cur.size >= 12)) closeBatch()
+                    cur.add(i); curLen += len + 1
+                }
+                closeBatch()
+
+                // two translators side by side when the phone has the memory for it
+                val memClass = (a.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager).memoryClass
+                val workers = if (batches.size >= 4 && memClass >= 192 && Runtime.getRuntime().availableProcessors() >= 4) 2 else 1
+                val shared = Tr.newCache()
+                val next = java.util.concurrent.atomic.AtomicInteger(0)
+                val lock = Any()
+                a.post(Runnable { if (!destroyed) { phase.text = L("Translating…", "Traduction…"); indet.setBusy(false); line.visibility = View.VISIBLE } })
+                val threads = (0 until workers).map { w ->
+                    Thread {
+                        val e2 = if (w == 0) eng else Tr.Engine(from, to, shared)
+                        try {
+                            if (w != 0) e2.prepare({ stop.get() }) {}
+                            while (!stop.get()) {
+                                val k = next.getAndIncrement(); if (k >= batches.size) break
+                                val ids = batches[k]
+                                val res: List<String> = try {
+                                    if (ids.size == 1) listOf(e2.text(blocks[ids[0]].text) { stop.get() }) else e2.batch(ids.map { blocks[it].text }) { stop.get() }
+                                } catch (e: Tr.Fail) {
+                                    if (e.kind == "cancelled") break
+                                    skippedN.addAndGet(ids.size); ids.map { blocks[it].text }          // a stubborn paragraph stays as it was instead of ending the job
+                                }
+                                synchronized(lock) {
+                                    for ((j, i) in ids.withIndex()) { texts[i] = res[j]; try { out?.write("$i\t${esc(res[j])}\n") } catch (e: Throwable) {} }
+                                }
+                                var c = 0L; for (i in ids) c += blocks[i].text.length
+                                doneChars.addAndGet(c); freshChars.addAndGet(c); doneBlocks.addAndGet(ids.size)
+                            }
+                        } catch (e: Tr.Fail) { if (e.kind != "cancelled") { synchronized(lock) { if (fatal == null) fatal = e }; stop.set(true) } }
+                        catch (e: Throwable) { synchronized(lock) { if (fatal == null) fatal = Tr.Fail("other", e.message ?: "") }; stop.set(true) }
+                        finally { if (w != 0) e2.close() }
+                    }.also { it.start() }
+                }
+                var last = 0L
+                while (threads.any { it.isAlive }) {
+                    try { Thread.sleep(250) } catch (e: InterruptedException) {}
+                    if (cancelled || destroyed) stop.set(true)
                     val now = SystemClock.uptimeMillis()
                     if (now - last > 600) {
-                        last = now; try { out?.flush() } catch (e: Throwable) {}
-                        val frac = doneChars.toFloat() / total; val rate = if (fresh > 0) fresh * 1000f / Math.max(1L, now - t0) else 0f
-                        val etaS = if (rate > 20f) ((total - doneChars) / rate).toInt() else -1
-                        val pct = (frac * 100).toInt(); val idx = i + 1
+                        last = now; try { synchronized(lock) { out?.flush() } } catch (e: Throwable) {}
+                        val dc = doneChars.get(); val frac = dc.toFloat() / total
+                        val rate = freshChars.get() * 1000f / Math.max(1L, now - t0)
+                        val etaS = if (freshChars.get() > 1500 && rate > 20f) ((total - dc) / rate).toInt() else -1
+                        val pct = (frac * 100).toInt(); val idx = doneBlocks.get()
                         a.post(Runnable { if (!destroyed) {
                             line.fraction = frac
                             detail.text = L("$pct %  ·  paragraph $idx of ${blocks.size}", "$pct %  ·  paragraphe $idx sur ${blocks.size}") + (if (etaS >= 0) "  ·  " + L("about ${etaText(etaS)} left", "environ ${etaText(etaS)} restantes") else "")
@@ -337,13 +384,16 @@ class TranslateScreen(private val a: MainActivity, initial: String? = null, priv
                         KeepAlive.update(a, title, s.third + " · " + pct + " %", pct)
                     }
                 }
+                for (t in threads) try { t.join() } catch (e: InterruptedException) {}
+                if (cancelled || destroyed) throw Tr.Fail("cancelled", "cancelled")
+                fatal?.let { throw it }
+                skipped = skippedN.get()
+                val texts2 = ArrayList<String>(blocks.size)
+                for ((i, b) in blocks.withIndex()) texts2.add(texts[i] ?: b.text)
                 try { out?.close() } catch (e: Throwable) {}
                 a.post(Runnable { if (!destroyed) { phase.text = L("Building the document…", "Construction du document…"); line.fraction = 1f; detail.text = "" } })
-                val html = DocText.toHtml(blocks, texts)
-                val name = s.third.substringBeforeLast('.', s.third)
-                note = NoteMaker.create(("$name (" + to.uppercase() + ")").take(100), html)
-                val cat = Store.cats.firstOrNull { it.name == "Translations" || it.name == "Traductions" } ?: Store.addCat(L("Translations", "Traductions"))
-                note.cat = cat.id; Store.touch(note); Store.flush(); Store.changed()
+                html = DocText.toHtml(blocks, texts2)
+                noteTitle = (s.third.substringBeforeLast('.', s.third) + " (" + to.uppercase() + ")").take(100)
                 try { ck.delete() } catch (e: Throwable) {}
             } catch (e: Tr.Fail) { err = failText(e) }
             catch (e: Ocr.Unavailable) { err = L("Text recognition is not ready for scanned pages (turn the internet on once).", "La reconnaissance du texte n’est pas prête pour les pages scannées (activez Internet une fois).") }
@@ -351,12 +401,19 @@ class TranslateScreen(private val a: MainActivity, initial: String? = null, priv
             catch (e: IllegalStateException) { err = L("No text was found in this document (a scan with unreadable text?).", "Aucun texte trouvé dans ce document (scan illisible ?).") }
             catch (e: Throwable) { err = L("The document could not be translated. Try again: your progress is kept.", "Le document n’a pas pu être traduit. Réessayez : votre progression est conservée.") }
             finally { eng.close(); KeepAlive.stop(a) }
-            val n = note; val w = words; val sk = skipped
+            val h = html; val w = words; val sk = skipped; val nt = noteTitle
             a.post(Runnable {
                 busy = false; a.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                // the note is made here, on the main thread: the store is not safe to change from the worker
+                var n: Note? = null
+                if (h != null) try {
+                    n = NoteMaker.create(nt, h)
+                    val cat = Store.cats.firstOrNull { it.name == "Translations" || it.name == "Traductions" } ?: Store.addCat(L("Translations", "Traductions"))
+                    n.cat = cat.id; Store.touch(n); Store.flush(); Store.changed()
+                } catch (e: Throwable) { n = null; err = L("The translation is done but could not be saved. Try again: your progress is kept.", "La traduction est terminée mais n’a pas pu être enregistrée. Réessayez : votre progression est conservée.") }
                 if (destroyed) return@Runnable
                 indet.setBusy(false); panel.visibility = View.GONE
-                if (n != null) { resultNote = n; showDone(n, w, sk) } else if (err != null) a.toast(err)
+                if (n != null) { resultNote = n; showDone(n, w, sk) } else if (err != null) a.toast(err!!)
             })
         }.start()
     }
@@ -373,23 +430,37 @@ class TranslateScreen(private val a: MainActivity, initial: String? = null, priv
             }, MATCH, WRAP, 0f, 0, 0, 0, 6)
             put(a.text(L("Saved as a separate note in “Translations”: ${n.title}. About $words words.", "Enregistré comme note séparée dans « Traductions » : ${n.title}. Environ $words mots.") + (if (skipped > 0) "\n" + L("$skipped paragraph(s) could not be translated and were kept as they were.", "$skipped paragraphe(s) n’ont pas pu être traduits et sont restés tels quels.") else ""), 13.5f, Th.sub).apply { setLineSpacing(0f, 1.2f) }, MATCH, WRAP, 0f, 0, 0, 0, 14)
             put(a.pill(L("Open the note", "Ouvrir la note")) { a.push(EditorScreen(a, n.id)) }, MATCH, WRAP, 0f, 0, 0, 0, 8)
-            put(a.pill(L("Save as PDF", "Enregistrer en PDF"), false) { savePdf(n, false) }, MATCH, WRAP, 0f, 0, 0, 0, 8)
-            put(a.pill(L("Share as PDF", "Partager en PDF"), false) { savePdf(n, true) })
+            put(a.pill(L("Read as PDF in my library", "Lire en PDF dans ma bibliothèque"), false) { savePdf(n, 2) }, MATCH, WRAP, 0f, 0, 0, 0, 8)
+            put(a.pill(L("Save as PDF", "Enregistrer en PDF"), false) { savePdf(n, 0) }, MATCH, WRAP, 0f, 0, 0, 0, 8)
+            put(a.pill(L("Share as PDF", "Partager en PDF"), false) { savePdf(n, 1) })
         }, MATCH, WRAP, 0f, 0, 0, 0, 12)
     }
 
-    private fun savePdf(n: Note, share: Boolean) {
-        a.toast(L("Building the PDF…", "Création du PDF…"))
+    private var pdfBusy = false
+
+    /** [mode] 0 save in Documents/Notia, 1 share, 2 add to the library. The PDF is built on a worker thread; a long document takes a little while. */
+    private fun savePdf(n: Note, mode: Int) {
+        if (pdfBusy) { a.toast(L("The PDF is already being built…", "Le PDF est déjà en cours de création…")); return }
+        pdfBusy = true
+        a.toast(L("Building the PDF… a long document can take a minute.", "Création du PDF… un long document peut prendre une minute."))
         a.requestStorage { ok ->
             Thread {
+                var msg: String? = null; var file: File? = null
                 try {
-                    val f = Exporter.write(a, n.title.replace(Regex("[^\\p{L}\\p{N} _.-]"), "").trim().ifEmpty { "Translation" } + ".pdf", Exporter.pdfBytes(n))
-                    val where = if (ok) ScanStore.save(a, f) else null
-                    a.post(Runnable {
-                        if (share) Exporter.shareFile(a, f, Exporter.MIME_PDF)
-                        else a.toast(if (where != null) L("PDF saved in Documents/Notia.", "PDF enregistré dans Documents/Notia.") else L("PDF created. Use Share to keep it.", "PDF créé. Utilisez Partager pour le conserver."))
-                    })
-                } catch (e: Throwable) { a.post(Runnable { a.toast(L("The PDF could not be created.", "Le PDF n’a pas pu être créé.")) }) }
+                    val bytes = Exporter.pdfBytes(n)
+                    file = Exporter.write(a, n.title.replace(Regex("[^\\p{L}\\p{N} _.-]"), "").trim().ifEmpty { "Translation" } + ".pdf", bytes)
+                    when (mode) {
+                        2 -> { Library.import(a, android.net.Uri.fromFile(file)); msg = L("Added to your library as a PDF.", "Ajouté à votre bibliothèque en PDF.") }
+                        0 -> { val where = if (ok) ScanStore.save(a, file) else null
+                            msg = if (where != null) L("PDF saved in Documents/Notia.", "PDF enregistré dans Documents/Notia.") else L("The PDF could not be saved to your storage. Use “Read as PDF in my library” or Share.", "Le PDF n’a pas pu être enregistré sur votre stockage. Utilisez « Lire en PDF dans ma bibliothèque » ou Partager.") }
+                    }
+                } catch (e: OutOfMemoryError) { msg = L("This document is too large to turn into a PDF in one go. Try again after closing other apps.", "Ce document est trop volumineux pour être converti en PDF d’un coup. Réessayez après avoir fermé d’autres applications.")
+                } catch (e: Throwable) { msg = L("The PDF could not be created.", "Le PDF n’a pas pu être créé.") }
+                val f = file
+                a.post(Runnable {
+                    pdfBusy = false
+                    if (mode == 1 && f != null && msg == null) Exporter.shareFile(a, f, Exporter.MIME_PDF) else if (msg != null) a.toast(msg)
+                })
             }.start()
         }
     }
