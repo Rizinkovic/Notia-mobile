@@ -84,6 +84,17 @@ class AiFreeChatScreen(private val a: MainActivity) : Screen() {
     private val drawerList = a.vbox()
     private val search = a.field(L("Search your chats", "Rechercher dans vos discussions"), false, 1).apply { background = a.rounded(Th.field, 14f); setPadding(a.dp(14), a.dp(10), a.dp(14), a.dp(10)); setSingleLine(true) }
 
+    // The floating menu bar (58 dp + 12 dp margin) sits over the bottom of this screen. Keep the message box and the sidebar above it,
+    // and give the room back while the keyboard is open (the bar hides then).
+    private val barRoom = a.dp(78)
+    private val inset = android.view.ViewTreeObserver.OnGlobalLayoutListener {
+        val r = android.graphics.Rect(); root.getWindowVisibleDisplayFrame(r)
+        val full = root.rootView.height
+        val keyboard = full - r.bottom > Math.max(a.dp(100), (full * 0.12f).toInt())
+        val want = if (keyboard) 0 else barRoom
+        if (page.paddingBottom != want) { page.setPadding(0, 0, 0, want); drawer.setPadding(0, 0, 0, want) }
+    }
+
     private fun ensureChat(): FreeChats.Chat = chat ?: FreeChats.create().also { chat = it }
 
     private fun avatar(): View = FrameLayout(a).apply {
@@ -174,6 +185,8 @@ class AiFreeChatScreen(private val a: MainActivity) : Screen() {
         root.addView(drawer, FrameLayout.LayoutParams(drawerW, MATCH, Gravity.START))
         drawer.translationX = -drawerW.toFloat()
         drawLen(); welcome()
+        page.setPadding(0, 0, 0, barRoom); drawer.setPadding(0, 0, 0, barRoom)
+        root.viewTreeObserver.addOnGlobalLayoutListener(inset)
         if (!Groq.hasKey(a)) a.post(Runnable { if (!destroyed) AiUi.keySheet(a) {} })
     }
 
@@ -539,6 +552,7 @@ class AiFreeChatScreen(private val a: MainActivity) : Screen() {
     override fun onBack(): Boolean { if (drawerOpen) { closeDrawer(); return true }; return false }
     override fun onShow() { drawLen() }
     override fun onDestroy() {
+        try { root.viewTreeObserver.removeOnGlobalLayoutListener(inset) } catch (e: Exception) {}
         destroyed = true; busyBar.setBusy(false); ui.removeCallbacksAndMessages(null)
         for (p in pend) try { p.file.delete() } catch (e: Exception) {}
         chat?.let { if (msgs.isEmpty()) FreeChats.dropEmpty(it.id) }

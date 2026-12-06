@@ -43,7 +43,8 @@ class Tabs(private val a: MainActivity, start: Int) : Screen() {
     private val kb = ViewTreeObserver.OnGlobalLayoutListener {
         val r = Rect(); frame.getWindowVisibleDisplayFrame(r)
         val full = frame.rootView.height
-        bar.visibility = if (full - r.bottom > full * 0.15) View.GONE else View.VISIBLE
+        // the keyboard is up when more than 100 dp of the screen is taken at the bottom (a percentage missed small keyboards on tall phones)
+        bar.visibility = if (full - r.bottom > Math.max(a.dp(100), (full * 0.12f).toInt())) View.GONE else View.VISIBLE
     }
 
     init {
