@@ -110,7 +110,7 @@ class NotesScreen(private val a: MainActivity) : Screen() {
             val n = shown[p]
             h.strip.setBackgroundColor(Store.cats.firstOrNull { it.id == n.cat }?.color?.let { android.graphics.Color.parseColor(it) } ?: Th.line)
             h.title.text = n.title.ifBlank { L("Untitled", "Sans titre") }
-            h.body.text = n.preview; h.body.visibility = if (n.preview.isEmpty()) View.GONE else View.VISIBLE
+            val preview = n.text.trim(); h.body.text = preview; h.body.visibility = if (preview.isEmpty()) View.GONE else View.VISIBLE
             h.date.text = fmtDate(n.modified, true)
             h.card.setOnClickListener { a.push(EditorScreen(a, n.id)) }
             h.card.setOnLongClickListener { a.confirm(L("Delete this note?", "Supprimer cette note ?"), null, L("Delete", "Supprimer")) { Store.removeNote(n.id); Store.changed() }; true }
@@ -168,7 +168,7 @@ class NotesScreen(private val a: MainActivity) : Screen() {
 
     private fun refresh() {
         val q = query.trim().lowercase()
-        shown = Store.notes.filter { (cat == null || it.cat == cat) && (q.isEmpty() || it.title.lowercase().contains(q) || it.lower.contains(q)) }
+        shown = Store.notes.filter { (cat == null || it.cat == cat) && (q.isEmpty() || it.title.lowercase().contains(q) || it.text.lowercase().contains(q)) }
         adapter.notifyDataSetChanged()
         empty.text = if (Store.notes.isEmpty()) L("No notes yet.\nTap + to write your first one.", "Aucune note.\nAppuyez sur + pour écrire la première.") else if (shown.isEmpty()) L("Nothing found.", "Aucun résultat.") else ""
         empty.gravity = Gravity.CENTER
