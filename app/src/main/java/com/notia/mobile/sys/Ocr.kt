@@ -58,7 +58,19 @@ object Ocr {
         return out
     }
 
-    /** Confidence-weighted size of a recognition: more text read with more certainty wins. */
+    /**
+     * How much a line looks like real writing (0..1): share of letters, digits and spaces, and of words that contain a vowel or a digit.
+     * Misread handwriting turns into symbols and consonant soup, so this ranks two readings of the same page without needing the engine's own scores.
+     */
+    private fun quality(t: String): Float {
+        if (t.isBlank()) return 0f
+        var ok = 0; for (ch in t) if (ch.isLetterOrDigit() || ch == ' ' || ch in ".,;:!?'’-()") ok++
+        val words = t.split(' ').filter { it.isNotBlank() }
+        val real = words.count { w -> w.length < 2 && w.any { it.isLetterOrDigit() } || w.any { it.isDigit() || it.lowercaseChar() in "aeiouyàâéèêëîïôöùûüœ" } }
+        return 0.5f * ok / t.length + 0.5f * (if (words.isEmpty()) 0f else real.toFloat() / words.size)
+    }
+
+    /** Quality-weighted size of a recognition: more text that looks like real writing wins. */
     private class Reading(val text: String, val avg: Float, val weight: Float)
 
     private fun reading(t: Text): Reading {
@@ -67,7 +79,7 @@ object Ocr {
         for ((bi, b) in t.textBlocks.withIndex()) for (l in b.lines) {
             if (l.text.isBlank()) continue
             if (sb.isNotEmpty()) sb.append(if (bi != last) "\n\n" else "\n"); sb.append(l.text); last = bi
-            val c = if (l.confidence > 0f) l.confidence else 0.6f
+            val c = quality(l.text)
             sum += c * l.text.length; len += l.text.length
         }
         return Reading(sb.toString(), if (len == 0) 0f else sum / len, sum)
