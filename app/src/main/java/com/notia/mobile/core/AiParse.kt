@@ -90,6 +90,7 @@ object AiParse {
                     continue
                 }
                 if (k >= 2) { i += k; continue }          // stray ** or __ vanish instead of showing as symbols
+                if (i + k >= n && (i == 0 || s[i - 1].isWhitespace())) { i += k; continue }   // a lone * still arriving at the end of a streamed answer
             } else if (c == '`') {
                 val e = s.indexOf('`', i + 1)
                 if (e > i + 1) { flush(); out.add(Run(s.substring(i + 1, e), flags or CODE)); i = e + 1; continue }
@@ -240,7 +241,43 @@ object AiParse {
     }
 
     /** The Markdown of an answer with its formulas written as Unicode text, ready for a note. */
-    fun forNote(md: String): String = replaceMath(md) { MathText.plain(it) }
+    fun forNote(md: String): String = replaceMath(diagramsAsText(md)) { MathText.plain(it) }
+
+    /** In a note a diagram becomes a plain list of arrows (the note editor has no flowchart block). */
+    private fun diagramsAsText(md: String): String {
+        if (!md.contains("```diagram")) return md
+        return Regex("```\\s*diagram[^\\n]*\\n(.*?)```", RegexOption.DOT_MATCHES_ALL).replace(md) { m ->
+            m.groupValues[1].lines().filter { it.isNotBlank() }.joinToString("\n") { l ->
+                "- " + l.replace(Regex("[\\w-]+\\s*[\\[({]([^\\])}]*)[\\])}]"), "$1").replace("->", "→").replace("-->", "→").trim()
+            } + "\n"
+        }
+    }
+
+    // ---------------------------------------------------------------- one line (history titles and previews)
+    private val RX_MARK = Regex("[*_`#>~|]+|\\$+")
+    private val RX_WS = Regex("\\s+")
+
+    /** One clean line for the chat list: no Markdown symbols, no line breaks, at most [max] characters (cut at a word). */
+    fun line(md: String, max: Int = 100): String {
+        var t = try { plain(md) } catch (e: Throwable) { md }
+        t = t.replace("•", " ").replace("—————", " ")
+        t = RX_MARK.replace(t, " ")
+        t = RX_WS.replace(t, " ").trim()
+        if (t.length <= max) return t
+        val cut = t.lastIndexOf(' ', max).let { if (it < max / 2) max else it }
+        return t.substring(0, cut).trimEnd(',', ';', ':', ' ', '.') + "…"
+    }
+
+    /** Cheap clean-up for text stored by older versions (Markdown symbols and line breaks), safe to run on every redraw. */
+    fun tidy(s: String): String = RX_WS.replace(RX_MARK.replace(s, " "), " ").trim()
+
+    /** A short name for a chat, made from its first question: the first sentence, cut at a word. */
+    fun title(md: String, max: Int = 46): String {
+        val l = line(md, 200)
+        val end = l.indexOfFirst { it == '?' || it == '!' || it == '.' || it == '\u2026' }.let { if (it in 8 until l.length) it + 1 else l.length }
+        val t = l.substring(0, end).trim()
+        return if (t.length <= max) t else line(t, max)
+    }
 
     // ---------------------------------------------------------------- plain text (copy, export)
     /** The answer as readable plain text: no Markdown symbols, tables as tab-separated rows, maths in Unicode. */

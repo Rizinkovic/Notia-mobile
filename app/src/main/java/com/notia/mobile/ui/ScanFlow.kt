@@ -104,7 +104,7 @@ object ScanFlow {
                 for ((i, u) in pages.withIndex()) {
                     a.post(Runnable { if (s.isShowing) status.text = L("Reading page ${i + 1} of ${pages.size}…", "Lecture de la page ${i + 1} sur ${pages.size}…") })
                     val bmp = com.notia.mobile.doc.Images.load(a, u, 2000)
-                    try { val t = Ocr.text(bmp); if (t.isNotBlank()) { if (sb.isNotEmpty()) sb.append("\n\n"); sb.append(t) } } finally { bmp.recycle() }
+                    try { val t = Ocr.best(a, bmp); if (t.isNotBlank()) { if (sb.isNotEmpty()) sb.append("\n\n"); sb.append(t) } } finally { bmp.recycle() }
                 }
             } catch (e: Ocr.Unavailable) { failed = true } catch (e: Throwable) { failed = true }
             val text = sb.toString()

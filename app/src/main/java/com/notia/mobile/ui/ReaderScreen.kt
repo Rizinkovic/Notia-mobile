@@ -124,7 +124,7 @@ class ReaderScreen(private val a: MainActivity, bookId: String) : Screen() {
                 setPadding(a.dp(12), a.dp(8), a.dp(15), a.dp(8)); isClickable = true; alpha = 0f
                 contentDescription = L("Ask the AI about this book", "Interroger l’IA sur ce livre")
                 put(a.icon(R.drawable.ic_ai, 0xFF5B8CFF.toInt(), 18), a.dp(18), a.dp(18), 0f, 0, 0, 7, 0)
-                put(a.text(L("Ask AI", "IA"), 14f, Th.ink, true))
+                put(a.text("Notia AI", 14f, Th.ink, true))
                 setOnClickListener { clearSelection(); a.push(AiChatScreen(a, b.id, pct)) }
                 // a long press offers to remove the button, so it can be hidden right where it is
                 setOnLongClickListener {

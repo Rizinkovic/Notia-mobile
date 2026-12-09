@@ -147,6 +147,18 @@ object DocText {
         return sb.toString().trim()
     }
 
+    /**
+     * True when [text] looks like a paragraph that was broken into lines by a PDF or a page width (several long lines, few sentence
+     * ends). Text typed on purpose, one phrase per line, is NOT unwrapped: its line breaks mean something.
+     */
+    fun looksWrapped(text: String): Boolean {
+        val lines = text.replace("\r", "").split('\n').map { it.trim() }.filter { it.isNotEmpty() }
+        if (lines.size < 3) return false
+        val avg = lines.sumOf { it.length } / lines.size
+        val ended = lines.count { it.last() in ".!?:;…»”\")" }
+        return avg >= 45 && ended * 10 < lines.size * 4
+    }
+
     // ---------------------------------------------------------------- cutting text for the translator
     /** Pieces of at most [max] characters, cut after sentences (then commas, then spaces); never loses a character. */
     fun chunks(text: String, max: Int = 700): List<String> {
@@ -201,6 +213,25 @@ object DocText {
         }
         closeList()
         return sb.toString()
+    }
+
+    /**
+     * A long document as several notes of a comfortable size (about [max] characters each), cut at chapter headings when one is near,
+     * otherwise between paragraphs. One giant note is slow to open and to export on a phone, ten ordinary ones are not.
+     * Returns the HTML of each part.
+     */
+    fun parts(blocks: List<DocBlock>, texts: List<String>, max: Int = 80_000): List<String> {
+        val out = ArrayList<String>()
+        var from = 0; var size = 0
+        fun cut(to: Int) { if (to > from) { out.add(toHtml(blocks.subList(from, to), texts.subList(from, to))); from = to; size = 0 } }
+        for (i in blocks.indices) {
+            val len = texts.getOrElse(i) { blocks[i].text }.length + 12
+            // a heading starts a new part once the current one is more than half full; a part never grows past the limit
+            if (size > 0 && ((blocks[i].kind == 'h' && blocks[i].level <= 2 && size > max / 2) || size + len > max)) cut(i)
+            size += len
+        }
+        cut(blocks.size)
+        return out
     }
 
     // ---------------------------------------------------------------- PDF pages

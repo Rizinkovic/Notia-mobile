@@ -44,6 +44,7 @@ import com.notia.mobile.ui.vbox
 class NotiaApp : Application() {
     override fun onCreate() {
         super.onCreate()
+        com.notia.mobile.sys.CrashGuard.install(this)
         Reminders.channels(this)
     }
 }
@@ -70,13 +71,41 @@ class MainActivity : Activity(), MainActivityLike {
         setContentView(root)
         applyBars()
         pendingBook = bookUriOf(intent)
+        val attempts = com.notia.mobile.sys.CrashGuard.starting(this)
         showLoading()
         val t0 = System.currentTimeMillis()
         Thread {
             Store.ensureLoaded(applicationContext)
             val wait = Math.max(0L, 1400 - (System.currentTimeMillis() - t0))
-            ui.postDelayed({ if (!isFinishing) { applyBars(); start(0); openPending(); offerNotifications() } }, wait)
+            ui.postDelayed({
+                if (!isFinishing) {
+                    // two starts in a row that never got going: set the very large notes aside so the app can open (nothing is deleted)
+                    val moved = if (attempts >= 2) try { com.notia.mobile.sys.Recovery.quarantine(this) } catch (e: Throwable) { 0 } else 0
+                    applyBars(); start(0); openPending(); offerNotifications()
+                    ui.postDelayed({ com.notia.mobile.sys.CrashGuard.healthy(this) }, 4000)
+                    showCrashReport(moved)
+                }
+            }, wait)
         }.start()
+    }
+
+    /** After a crash (or a recovery start) explains what happened once, and lets the report be copied or sent to the developer. */
+    private fun showCrashReport(moved: Int) {
+        val report = com.notia.mobile.sys.CrashGuard.lastCrash(this)
+        if (report == null && moved == 0) return
+        val s = Sheet(this, if (moved > 0) L("Notia is back", "Notia est de retour") else L("Notia closed unexpectedly", "Notia s’est fermé de façon inattendue"))
+        if (moved > 0) s.body.put(text(L("Notia could not start several times in a row, so $moved very large note(s) were set aside to get it running again. Nothing was deleted: find them in Settings → Recovered notes, where you can export them as PDF.",
+            "Notia n’a pas pu démarrer plusieurs fois de suite : $moved note(s) très volumineuse(s) ont été mises de côté pour le relancer. Rien n’a été supprimé : retrouvez-les dans Réglages → Notes récupérées, où vous pouvez les exporter en PDF."), 14.5f, Th.ink).apply { setLineSpacing(0f, 1.2f) }, MATCH, WRAP, 0f, 0, 0, 0, 12)
+        else s.body.put(text(L("Sorry about that. Your notes are safe. If it keeps happening, send the report below to the developer so it can be fixed.", "Désolé. Vos notes sont en sécurité. Si cela se reproduit, envoyez le rapport ci-dessous au développeur pour que ce soit corrigé."), 14.5f, Th.ink).apply { setLineSpacing(0f, 1.2f) }, MATCH, WRAP, 0f, 0, 0, 0, 12)
+        if (report != null) {
+            s.body.put(text(report.lines().take(6).joinToString("\n"), 11f, Th.sub).apply { typeface = Typeface.MONOSPACE }, MATCH, WRAP, 0f, 0, 0, 0, 12)
+            s.body.put(pill(L("Share the report", "Partager le rapport")) {
+                try { startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, "Notia crash report").putExtra(Intent.EXTRA_TEXT, "Notia " + BuildConfig.VERSION_NAME + " (Android " + Build.VERSION.RELEASE + ", " + Build.MODEL + ")\n\n" + report), "Notia")) } catch (e: Exception) {}
+            }, MATCH, WRAP, 0f, 0, 0, 0, 8)
+        }
+        s.body.put(pill(L("OK", "OK"), false) { s.dismiss() })
+        s.setOnDismissListener { com.notia.mobile.sys.CrashGuard.clear(this) }
+        s.show()
     }
 
     private fun showLoading() {

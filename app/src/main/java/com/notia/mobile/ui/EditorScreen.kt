@@ -34,6 +34,7 @@ import com.notia.mobile.core.fmtNum
 import com.notia.mobile.core.parsePts
 import com.notia.mobile.core.tableHtml
 import com.notia.mobile.sys.Exporter
+import com.notia.mobile.sys.PdfJob
 import org.json.JSONObject
 import org.json.JSONTokener
 import java.io.ByteArrayOutputStream
@@ -67,6 +68,9 @@ class EditorScreen(private val a: MainActivity, private val id: String) : Screen
     private inner class Bridge {
         @JavascriptInterface fun ready() { a.post(Runnable {
             val n = note ?: return@Runnable
+            // a translated book can be thousands of paragraphs: the editor would crawl, so offer the sensible choices first
+            if (n.html.length > HEAVY && !heavyOk) { heavySheet(n); return@Runnable }
+            loaded = true
             web.evaluateJavascript("setContent(" + JSONObject.quote(n.html) + ")", null)
             if (n.title.isBlank() && n.html.isBlank()) { title.requestFocus(); (a.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).showSoftInput(title, 0) }
         }) }
@@ -89,8 +93,25 @@ class EditorScreen(private val a: MainActivity, private val id: String) : Screen
 
     private fun js(s: String) { web.evaluateJavascript(s, null) }
 
+    private var loaded = false
+    private var heavyOk = false
+    private val HEAVY = 250_000
+
+    private fun heavySheet(n: Note) {
+        val pages = Math.max(1, n.html.length / 3500)
+        var chose = false
+        val s = Sheet(a, L("This note is very large", "Cette note est très volumineuse"))
+        s.body.put(a.text(L("About $pages pages. Editing a note this long is slow on a phone. To read it, export it as PDF and open the PDF in your library; the reader handles long documents smoothly.", "Environ $pages pages. Modifier une note aussi longue est lent sur un téléphone. Pour la lire, exportez-la en PDF puis ouvrez le PDF dans votre bibliothèque : le lecteur gère très bien les longs documents."), 14f, Th.ink).apply { setLineSpacing(0f, 1.2f) }, MATCH, WRAP, 0f, 0, 0, 0, 12)
+        s.row(R.drawable.ic_share, L("Export as PDF", "Exporter en PDF")) { chose = true; export(true); done = true; a.pop() }
+        s.row(R.drawable.ic_share, L("Export as Word (DOCX)", "Exporter en Word (DOCX)")) { chose = true; export(false); done = true; a.pop() }
+        s.row(R.drawable.ic_pen, L("Open the editor anyway (slow)", "Ouvrir l’éditeur quand même (lent)")) { chose = true; heavyOk = true; loaded = true; web.evaluateJavascript("setContent(" + JSONObject.quote(n.html) + ")", null) }
+        s.setOnDismissListener { if (!chose && !done) { done = true; a.pop() } }
+        s.show()
+    }
+
     /** Pulls the freshest HTML out of the page, then continues. */
     private fun sync(next: () -> Unit) {
+        if (!loaded) { next(); return }          // the page never received the note: its (empty) text must not replace the real one
         web.evaluateJavascript("(function(){bake();return ed.innerHTML})()") { v ->
             try { (JSONTokener(v).nextValue() as? String)?.let { h -> note?.let { n -> if (n.html != h) { n.html = h; Store.touch(n) } } } } catch (e: Exception) {}
             next()
@@ -449,21 +470,54 @@ class EditorScreen(private val a: MainActivity, private val id: String) : Screen
             val s = Sheet(a, L("Share note", "Partager la note"))
             s.row(R.drawable.ic_doc, L("PDF", "PDF")) { export(true) }
             s.row(R.drawable.ic_doc, L("Word (DOCX)", "Word (DOCX)")) { export(false) }
+            s.row(R.drawable.ic_doc, L("LaTeX for Overleaf (.zip)", "LaTeX pour Overleaf (.zip)")) { exportLatex(0) }
+            s.row(R.drawable.ic_doc, L("LaTeX source (.tex)", "Source LaTeX (.tex)")) { exportLatex(1) }
+            s.row(R.drawable.ic_copy, L("Copy LaTeX", "Copier le LaTeX")) { exportLatex(2) }
             s.row(R.drawable.ic_chat, L("Text (email, WhatsApp, Telegram…)", "Texte (e-mail, WhatsApp, Telegram…)")) { Exporter.shareText(a, n) }
             s.row(R.drawable.ic_wifi, L("Send over Wi-Fi", "Envoyer par Wi-Fi")) { a.push(TransferScreen(a, n.id)) }
             s.show()
         }
     }
 
+    /** mode 0 = zip project, 1 = .tex file, 2 = copy the source. A phone has no TeX engine: the PDF comes from Overleaf (or any TeX), which is why the zip is the first choice. */
+    private fun exportLatex(mode: Int) {
+        val n = note ?: return
+        a.toast(L("Writing LaTeX…", "Écriture du LaTeX…"))
+        Thread {
+            try {
+                if (mode == 2) {
+                    val tex = Exporter.latexProject(n).tex
+                    a.post(Runnable {
+                        (a.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("LaTeX", tex))
+                        a.toast(L("LaTeX copied. Paste it into Overleaf.", "LaTeX copié. Collez-le dans Overleaf."))
+                    })
+                } else {
+                    val f = Exporter.latexFile(a, n, mode == 0)
+                    a.post(Runnable { Exporter.shareFile(a, f, if (mode == 0) Exporter.MIME_ZIP else Exporter.MIME_TEX) })
+                }
+            } catch (e: Throwable) {
+                a.post(Runnable { a.toast(L("The LaTeX export failed. Try again.", "L’export LaTeX a échoué. Réessayez.")) })
+            }
+        }.start()
+    }
+
     private fun export(pdf: Boolean) {
         val n = note ?: return
         a.toast(L("Preparing file…", "Préparation du fichier…"))
+        if (pdf) {
+            // built in a helper process: a very long note can never take the editor down with it
+            PdfJob.make(a, n.title.ifBlank { "Note" }, n.html) { f, why ->
+                if (f != null) Exporter.shareFile(a, f, Exporter.MIME_PDF)
+                else a.toast(L("The PDF could not be created ($why). Try again, or use Word (DOCX).", "Le PDF n’a pas pu être créé ($why). Réessayez, ou utilisez Word (DOCX)."))
+            }
+            return
+        }
         Thread {
             try {
-                val f = Exporter.fileFor(a, n, pdf)
-                a.post(Runnable { Exporter.shareFile(a, f, if (pdf) Exporter.MIME_PDF else Exporter.MIME_DOCX) })
+                val f = Exporter.fileFor(a, n, false)
+                a.post(Runnable { Exporter.shareFile(a, f, Exporter.MIME_DOCX) })
             } catch (e: Throwable) {
-                a.post(Runnable { if (pdf) Exporter.printNote(a, n) else a.toast(L("Export failed.", "L’export a échoué.")) })
+                a.post(Runnable { a.toast(L("The export failed. Try again.", "L’export a échoué. Réessayez.")) })
             }
         }.start()
     }

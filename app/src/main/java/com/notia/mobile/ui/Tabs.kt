@@ -21,6 +21,7 @@ import com.notia.mobile.MainActivity
 import com.notia.mobile.R
 import com.notia.mobile.core.Note
 import com.notia.mobile.core.Store
+import com.notia.mobile.net.Groq
 import com.notia.mobile.core.fmtDate
 import com.notia.mobile.sys.Reminders
 
@@ -30,7 +31,7 @@ class Tabs(private val a: MainActivity, start: Int) : Screen() {
     private val withAi = Store.aiTab
     private val screens: List<Screen> = listOfNotNull(NotesScreen(a), LibraryScreen(a), if (withAi) AiFreeChatScreen(a) else null, TasksScreen(a), vault, SettingsScreen(a))
     private val icons = listOfNotNull(R.drawable.ic_doc, R.drawable.ic_book, if (withAi) R.drawable.ic_ai else null, R.drawable.ic_box_on, R.drawable.ic_lock, R.drawable.ic_settings)
-    private val names get() = listOfNotNull(L("Notes", "Notes"), L("Library", "Bibliothèque"), if (withAi) L("AI", "IA") else null, L("Tasks", "Tâches"), L("Vault", "Coffre"), L("Settings", "Réglages"))
+    private val names get() = listOfNotNull(L("Notes", "Notes"), L("Library", "Bibliothèque"), if (withAi) "Notia AI" else null, L("Tasks", "Tâches"), L("Vault", "Coffre"), L("Settings", "Réglages"))
     private val vaultIndex = screens.indexOf(vault)
 
     companion object { /** Position of the Settings tab (it moves when the AI tab is shown). */ fun settingsIndex() = if (Store.aiTab) 5 else 4 }
@@ -109,7 +110,7 @@ class NotesScreen(private val a: MainActivity) : Screen() {
             val n = shown[p]
             h.strip.setBackgroundColor(Store.cats.firstOrNull { it.id == n.cat }?.color?.let { android.graphics.Color.parseColor(it) } ?: Th.line)
             h.title.text = n.title.ifBlank { L("Untitled", "Sans titre") }
-            h.body.text = n.text.take(200); h.body.visibility = if (n.text.isEmpty()) View.GONE else View.VISIBLE
+            h.body.text = n.preview; h.body.visibility = if (n.preview.isEmpty()) View.GONE else View.VISIBLE
             h.date.text = fmtDate(n.modified, true)
             h.card.setOnClickListener { a.push(EditorScreen(a, n.id)) }
             h.card.setOnLongClickListener { a.confirm(L("Delete this note?", "Supprimer cette note ?"), null, L("Delete", "Supprimer")) { Store.removeNote(n.id); Store.changed() }; true }
@@ -167,7 +168,7 @@ class NotesScreen(private val a: MainActivity) : Screen() {
 
     private fun refresh() {
         val q = query.trim().lowercase()
-        shown = Store.notes.filter { (cat == null || it.cat == cat) && (q.isEmpty() || it.title.lowercase().contains(q) || it.text.lowercase().contains(q)) }
+        shown = Store.notes.filter { (cat == null || it.cat == cat) && (q.isEmpty() || it.title.lowercase().contains(q) || it.lower.contains(q)) }
         adapter.notifyDataSetChanged()
         empty.text = if (Store.notes.isEmpty()) L("No notes yet.\nTap + to write your first one.", "Aucune note.\nAppuyez sur + pour écrire la première.") else if (shown.isEmpty()) L("Nothing found.", "Aucun résultat.") else ""
         empty.gravity = Gravity.CENTER
@@ -222,14 +223,20 @@ class SettingsScreen(private val a: MainActivity) : Screen() {
             put(cap(L("Reminders", "Rappels")), MATCH, WRAP, 0f, 4, 0, 0, 8)
             put(notifBox, MATCH, WRAP, 0f, 0, 0, 0, 18)
 
-            put(cap(L("AI", "IA")), MATCH, WRAP, 0f, 4, 0, 0, 8)
+            put(cap("Notia AI"), MATCH, WRAP, 0f, 4, 0, 0, 8)
             put(group {
-                put(row(R.drawable.ic_ai, L("AI assistant (Groq)", "Assistant IA (Groq)"), L("Your free Groq key, the model, and a connection test", "Votre clé Groq gratuite, le modèle et un test de connexion"), chevron()) { AiUi.settingsSheet(a) })
+                put(row(R.drawable.ic_ai, L("Notia AI (Groq)", "Notia AI (Groq)"), L("Your free Groq key, the model, and a connection test", "Votre clé Groq gratuite, le modèle et un test de connexion"), chevron()) { AiUi.settingsSheet(a) })
                 put(divider(), MATCH, 1, 0f, 52, 0, 0, 0)
-                put(row(R.drawable.ic_ai, L("AI button in books", "Bouton IA dans les livres"), L("The “Ask AI” pill at the top of the reader. Turn off to remove it.", "La pastille « IA » en haut du lecteur. Désactivez-la pour la retirer."),
+                put(row(R.drawable.ic_ai, L("Notia AI button in books", "Bouton Notia AI dans les livres"), L("The “Notia AI” pill at the top of the reader. Turn off to remove it.", "La pastille « Notia AI » en haut du lecteur. Désactivez-la pour la retirer."),
                     sw(Store.aiButton) { c -> Store.aiButton = c; Store.saveState(); a.toast(if (c) L("AI button shown in books.", "Bouton IA affiché dans les livres.") else L("AI button removed from books.", "Bouton IA retiré des livres.")) }, null))
                 put(divider(), MATCH, 1, 0f, 52, 0, 0, 0)
-                put(row(R.drawable.ic_chat, L("AI assistant tab", "Onglet assistant IA"), L("Ask anything, send pictures, keep your chat history", "Posez n’importe quelle question, envoyez des images, gardez l’historique"),
+                put(row(R.drawable.ic_doc, L("“Export to Notes” button", "Bouton « Exporter vers les notes »"), L("Shows the button under Notia AI answers. Turn off to hide it.", "Affiche le bouton sous les réponses de Notia AI. Désactivez-le pour le masquer."),
+                    sw(Store.exportToNotes) { c -> Store.exportToNotes = c; Store.saveState(); a.toast(if (c) L("Export to Notes is on.", "Exporter vers les notes est activé.") else L("Export to Notes is off.", "Exporter vers les notes est désactivé.")) }, null))
+                put(divider(), MATCH, 1, 0f, 52, 0, 0, 0)
+                put(row(R.drawable.ic_lens, L("Handwriting boost (AI)", "Écriture manuscrite (IA)"), L("Doubtful pages and handwriting are re-read by an AI vision model. The picture is sent to Groq. Off by default.", "Les pages douteuses et l’écriture manuscrite sont relues par une IA. L’image est envoyée à Groq. Désactivé par défaut."),
+                    sw(Store.ocrAi) { c -> Store.ocrAi = c; Store.saveState(); if (c && !Groq.hasKey(a)) AiUi.keySheet(a) {} }, null))
+                put(divider(), MATCH, 1, 0f, 52, 0, 0, 0)
+                put(row(R.drawable.ic_chat, L("Notia AI tab", "Onglet Notia AI"), L("Ask anything, send pictures, keep your chat history", "Posez n’importe quelle question, envoyez des images, gardez l’historique"),
                     sw(Store.aiTab) { c -> Store.aiTab = c; Store.saveState(); Store.flush(); a.start(Tabs.settingsIndex()) }, null))
             }, MATCH, WRAP, 0f, 0, 0, 0, 18)
 
@@ -249,6 +256,10 @@ class SettingsScreen(private val a: MainActivity) : Screen() {
                 })
                 put(divider(), MATCH, 1, 0f, 52, 0, 0, 0)
                 put(row(R.drawable.ic_translate, L("Offline translation models", "Modèles de traduction hors ligne"), L("See, download or delete the language models used by the translator", "Voir, télécharger ou supprimer les modèles de langue du traducteur"), chevron()) { TranslateUi.modelsSheet(a) })
+                if (com.notia.mobile.sys.Recovery.files(a).isNotEmpty()) {
+                    put(divider(), MATCH, 1, 0f, 52, 0, 0, 0)
+                    put(row(R.drawable.ic_doc, L("Recovered notes", "Notes récupérées"), L("Very large notes that were set aside so the app could start", "Notes très volumineuses mises de côté pour que l’app puisse démarrer"), chevron()) { recoveredSheet() })
+                }
             }, MATCH, WRAP, 0f, 0, 0, 0, 18)
 
             put(cap(L("About", "À propos")), MATCH, WRAP, 0f, 4, 0, 0, 8)
@@ -363,7 +374,7 @@ class SettingsScreen(private val a: MainActivity) : Screen() {
             "Traduisez du texte, ou des documents entiers (PDF, EPUB, MOBI, DOCX, TXT, jusqu’à plusieurs centaines de pages) entre le français, l’anglais et 19 autres langues, sur votre téléphone avec Google ML Kit. Titres, paragraphes et listes gardent leur ordre, et le résultat est enregistré comme note séparée exportable en PDF."),
         L("Dictation", "Dictée") to L("Speech to text in French and English with start, pause, stop and cancel. Edit the text before you insert it. Also available as voice messages to the AI.",
             "Dictée en français et en anglais avec démarrer, pause, arrêter et annuler. Modifiez le texte avant de l’insérer. Aussi disponible pour envoyer des messages vocaux à l’IA."),
-        L("AI assistant", "Assistant IA") to L("Ask anything in the AI tab, send a picture of an exercise or a course page, and keep your chat history on the phone. In a book, the AI answers from the document and, when it is not there, from general knowledge, and says which. Answers can be short or detailed (up to 2000 words); maths is shown as proper formulas. It is a free, limited model: it can be wrong, so verify important answers.",
+        "Notia AI" to L("Ask anything in the AI tab, send a picture of an exercise or a course page, and keep your chat history on the phone. In a book, the AI answers from the document and, when it is not there, from general knowledge, and says which. Answers can be short or detailed (up to 2000 words); maths is shown as proper formulas. It is a free, limited model: it can be wrong, so verify important answers.",
             "Posez toutes vos questions dans l’onglet IA, envoyez la photo d’un exercice ou d’une page de cours, et gardez l’historique sur le téléphone. Dans un livre, l’IA répond d’après le document et, s’il n’y est pas, d’après ses connaissances générales, en le précisant. Les réponses peuvent être courtes ou détaillées (jusqu’à 2000 mots) ; les maths s’affichent en vraies formules. C’est un modèle gratuit et limité : il peut se tromper, vérifiez les réponses importantes."),
         L("Library", "Bibliothèque") to L("Read PDF, EPUB, MOBI, DOCX, TXT, HTML and comics with progress, reading time, bookmarks, highlights and a table of contents. Notia reopens every book exactly where you stopped.",
             "Lisez vos livres PDF, EPUB, MOBI, DOCX, TXT, HTML et BD avec progression, temps de lecture, marque-pages, surlignages et sommaire. Notia rouvre chaque livre exactement là où vous vous êtes arrêté."),
@@ -396,6 +407,31 @@ class SettingsScreen(private val a: MainActivity) : Screen() {
         L("Changes and contact", "Modifications et contact") to L("If this policy changes, the new version will appear here. Questions: $EMAIL or $SITE.",
             "Si cette politique change, la nouvelle version apparaîtra ici. Questions : $EMAIL ou $SITE."),
     ))
+
+    private fun recoveredSheet() {
+        val s = Sheet(a, L("Recovered notes", "Notes récupérées"))
+        val files = com.notia.mobile.sys.Recovery.files(a)
+        if (files.isEmpty()) { s.body.put(a.text(L("Nothing here.", "Rien ici."), 14f, Th.sub)); s.show(); return }
+        s.body.put(a.text(L("Nothing was deleted. Export a note as PDF to read it in the library, or remove it when you no longer need it.", "Rien n’a été supprimé. Exportez une note en PDF pour la lire dans la bibliothèque, ou retirez-la quand vous n’en avez plus besoin."), 13.5f, Th.sub).apply { setLineSpacing(0f, 1.2f) }, MATCH, WRAP, 0f, 0, 0, 0, 12)
+        for (f in files) s.body.put(a.vbox {
+            background = a.rounded(Th.card, 16f, Th.line); setPadding(a.dp(16), a.dp(12), a.dp(16), a.dp(8))
+            put(a.text(com.notia.mobile.sys.Recovery.titleOf(f), 15f, Th.ink, true).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END })
+            put(a.text((f.length() / 1024).toString() + " KB", 12f, Th.sub), MATCH, WRAP, 0f, 0, 2, 0, 6)
+            put(a.hbox {
+                put(a.text(L("Export as PDF", "Exporter en PDF"), 13.5f, Th.accent, true).apply { setPadding(0, a.dp(8), a.dp(16), a.dp(8)); isClickable = true; setOnClickListener {
+                    a.toast(L("Building the PDF…", "Création du PDF…"))
+                    Thread {
+                        val html = try { f.readText() } catch (e: Throwable) { "" }
+                        a.post(Runnable { com.notia.mobile.sys.PdfJob.make(a, com.notia.mobile.sys.Recovery.titleOf(f), html) { pdf, why -> if (pdf != null) com.notia.mobile.sys.Exporter.shareFile(a, pdf, com.notia.mobile.sys.Exporter.MIME_PDF) else a.toast(L("The PDF could not be created ($why).", "Le PDF n’a pas pu être créé ($why).")) } })
+                    }.start()
+                } })
+                put(a.text(L("Remove", "Retirer"), 13.5f, Th.sub, true).apply { setPadding(0, a.dp(8), a.dp(8), a.dp(8)); isClickable = true; setOnClickListener {
+                    a.confirm(L("Remove this note?", "Retirer cette note ?"), L("It is deleted from this phone.", "Elle est supprimée de ce téléphone."), L("Remove", "Retirer")) { f.delete(); s.dismiss(); a.start(Tabs.settingsIndex()) }
+                } })
+            })
+        }, MATCH, WRAP, 0f, 0, 0, 0, 8)
+        s.show()
+    }
 
     private fun openUrl(u: String) { try { a.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u))) } catch (e: Exception) { a.toast(L("No app can open this link.", "Aucune application ne peut ouvrir ce lien.")) } }
 

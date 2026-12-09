@@ -102,6 +102,7 @@
         </activity>
 
         <receiver android:name=".sys.ReminderReceiver" android:exported="false" />
+        <service android:name=".sys.PdfService" android:process=":pdf" android:exported="false" />
         <service android:name=".sys.KeepAliveService" android:exported="false" android:foregroundServiceType="dataSync" />
 
         <receiver android:name=".sys.BootReceiver" android:exported="true">

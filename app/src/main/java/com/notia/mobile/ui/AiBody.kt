@@ -53,6 +53,15 @@ class AiBody(private val a: MainActivity, private val pal: AiMd.Pal, private val
         }
     }
 
+    /** A ```diagram block drawn as a flowchart; if it cannot be read, it stays a normal code block. */
+    private fun diagramView(c: AiParse.Code): View? {
+        val m = com.notia.mobile.core.Diagram.parse(c.body) ?: return null
+        return a.vbox {
+            background = a.rounded(pal.codeBg, 12f)
+            put(DiagramView(a, m, pal.ink, pal.accent, pal.sub, pal.codeBg), MATCH, WRAP, 0f, 4, 6, 4, 6)
+        }
+    }
+
     private fun codeView(c: AiParse.Code): View = a.vbox {
         background = a.rounded(pal.codeBg, 12f)
         put(a.hbox {
@@ -94,7 +103,7 @@ class AiBody(private val a: MainActivity, private val pal: AiMd.Pal, private val
             }
             if (i < views.size && keys[i] == key && kinds[i] == kind) continue
             if (i < views.size && kinds[i] == "t" && kind == "t") { (views[i] as TextView).text = AiMd.render((s as AiParse.Text).md, pal); keys[i] = key; continue }
-            val v = when (s) { is AiParse.Text -> textView(s.md); is AiParse.Table -> tableView(s); is AiParse.Code -> codeView(s); is AiParse.Formula -> formulaView(s) }
+            val v = when (s) { is AiParse.Text -> textView(s.md); is AiParse.Table -> tableView(s); is AiParse.Code -> (if (s.lang.trim().lowercase() == "diagram") diagramView(s) else null) ?: codeView(s); is AiParse.Formula -> formulaView(s) }
             val lp = LayoutParams(if (kind == "t") WRAP else MATCH, WRAP).also { it.topMargin = if (i == 0) 0 else a.dp(8) }
             if (i < views.size) { removeViewAt(i); addView(v, i, lp); views[i] = v; kinds[i] = kind; keys[i] = key }
             else { addView(v, lp); views.add(v); kinds.add(kind); keys.add(key) }

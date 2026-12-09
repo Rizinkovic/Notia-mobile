@@ -1,7 +1,15 @@
 package com.notia.mobile.sys
 
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.Paint
+import android.content.Context
+import com.google.mlkit.vision.text.Text
+import com.notia.mobile.core.Store
+import com.notia.mobile.net.Groq
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
 import com.google.android.gms.tasks.Tasks
@@ -26,6 +34,74 @@ object Ocr {
 
     /** Blocking: call from a worker thread. */
     fun text(bmp: Bitmap): String = recognise(bmp).text.trim()
+
+    // ---------------------------------------------------------------- handwriting and difficult pages
+    /**
+     * A copy made easier to read: grayscale, contrast stretched between the darkest and lightest 2% of the page (pencil on grey paper,
+     * a dim photo), and scaled so the pen strokes are thick enough for the recogniser (about 2200 px on the long side).
+     */
+    fun enhance(src: Bitmap): Bitmap {
+        val w = src.width; val h = src.height
+        val hist = IntArray(256); var n = 0
+        val step = Math.max(1, Math.max(w, h) / 400)
+        var y = 0
+        while (y < h) { var x = 0; while (x < w) { val p = src.getPixel(x, y); hist[((Color.red(p) * 299 + Color.green(p) * 587 + Color.blue(p) * 114) / 1000)]++; n++; x += step }; y += step }
+        var lo = 0; var hi = 255; var acc = 0
+        while (lo < 254 && acc + hist[lo] < n * 0.02) { acc += hist[lo]; lo++ }
+        acc = 0; while (hi > lo + 1 && acc + hist[hi] < n * 0.02) { acc += hist[hi]; hi-- }
+        val k = Math.max(1f, Math.min(2.5f, 2200f / Math.max(w, h))).let { if (Math.max(w, h) > 3000) 3000f / Math.max(w, h) else it }
+        val out = Bitmap.createBitmap(Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k)), Bitmap.Config.ARGB_8888)
+        val s = if (hi - lo < 30) 1f else 255f / (hi - lo); val t = if (hi - lo < 30) 0f else -lo * s
+        val cm = ColorMatrix(floatArrayOf(0.299f * s, 0.587f * s, 0.114f * s, 0f, t, 0.299f * s, 0.587f * s, 0.114f * s, 0f, t, 0.299f * s, 0.587f * s, 0.114f * s, 0f, t, 0f, 0f, 0f, 1f, 0f))
+        val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG).apply { colorFilter = ColorMatrixColorFilter(cm) }
+        Canvas(out).apply { scale(k, k); drawBitmap(src, 0f, 0f, paint) }
+        return out
+    }
+
+    /** Confidence-weighted size of a recognition: more text read with more certainty wins. */
+    private class Reading(val text: String, val avg: Float, val weight: Float)
+
+    private fun reading(t: Text): Reading {
+        var sum = 0f; var len = 0
+        val sb = StringBuilder(); var last = -1
+        for ((bi, b) in t.textBlocks.withIndex()) for (l in b.lines) {
+            if (l.text.isBlank()) continue
+            if (sb.isNotEmpty()) sb.append(if (bi != last) "\n\n" else "\n"); sb.append(l.text); last = bi
+            val c = if (l.confidence > 0f) l.confidence else 0.6f
+            sum += c * l.text.length; len += l.text.length
+        }
+        return Reading(sb.toString(), if (len == 0) 0f else sum / len, sum)
+    }
+
+    /**
+     * The best reading of a page, handwriting included: the original and the enhanced copy are both read and the more confident one is kept.
+     * When [Store.ocrAi] is on, a key is set and the result is still doubtful, the picture is also transcribed by the vision model and that text is used
+     * if it is at least as complete. Blocking: call from a worker thread.
+     */
+    fun best(ctx: Context, bmp: Bitmap): String {
+        var a = reading(recognise(bmp))
+        val enh = try { enhance(bmp) } catch (e: Throwable) { null }
+        if (enh != null) try {
+            val b = reading(recognise(enh))
+            if (b.weight > a.weight * 1.03f) a = b
+        } catch (e: Unavailable) {} finally { enh.recycle() }
+        if (Store.ocrAi && Groq.hasKey(ctx) && (a.avg < 0.85f || a.text.length < 25)) {
+            val ai = try { transcribe(ctx, bmp) } catch (e: Throwable) { null }
+            if (!ai.isNullOrBlank() && (a.text.length < 25 || ai.length >= a.text.length * 0.6f)) return ai.trim()
+        }
+        return a.text.trim()
+    }
+
+    private const val HAND_PROMPT = "You are an expert at reading handwriting and difficult scans. Transcribe ALL the text of the picture exactly as written, in reading order, in its own language (French or English). Keep line breaks, lists and headings. Write formulas in plain text or LaTeX between dollar signs. Do not translate, correct, summarise or comment. If a word is unreadable write [?]. Output only the transcription."
+
+    private fun transcribe(ctx: Context, bmp: Bitmap): String? {
+        val k = Math.min(1f, 1500f / Math.max(bmp.width, bmp.height))
+        val s = if (k < 1f) Bitmap.createScaledBitmap(bmp, Math.max(1, (bmp.width * k).toInt()), Math.max(1, (bmp.height * k).toInt()), true) else bmp
+        val o = java.io.ByteArrayOutputStream(); s.compress(Bitmap.CompressFormat.JPEG, 85, o)
+        if (s !== bmp) s.recycle()
+        val uri = "data:image/jpeg;base64," + android.util.Base64.encodeToString(o.toByteArray(), android.util.Base64.NO_WRAP)
+        return Groq.stream(ctx, listOf("system" to HAND_PROMPT, "user" to "Transcribe this picture."), 2000, { false }, { }, { }, image = uri)
+    }
 
     /** One recognised line of text and its box as fractions of the picture. [block] numbers the paragraph it belongs to. */
     class Line(val text: String, val l: Float, val t: Float, val r: Float, val b: Float, val block: Int)

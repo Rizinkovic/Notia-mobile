@@ -7,6 +7,8 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
 import android.os.Handler
+import android.text.Editable
+import android.text.TextWatcher
 import android.os.Looper
 import android.os.SystemClock
 import android.view.Gravity
@@ -21,11 +23,15 @@ import com.notia.mobile.core.DocBlock
 import com.notia.mobile.core.DocText
 import com.notia.mobile.core.Note
 import com.notia.mobile.core.Store
+import com.notia.mobile.core.TrContext
+import com.notia.mobile.net.Groq
+import com.notia.mobile.sys.SmartTr
 import com.notia.mobile.core.newId
 import com.notia.mobile.sys.DocExtract
 import com.notia.mobile.sys.Exporter
 import com.notia.mobile.sys.KeepAlive
 import com.notia.mobile.sys.Library
+import com.notia.mobile.sys.PdfJob
 import com.notia.mobile.sys.Ocr
 import com.notia.mobile.sys.ScanStore
 import com.notia.mobile.sys.Tr
@@ -62,12 +68,31 @@ class TranslateScreen(private val a: MainActivity, initial: String? = null, priv
     private var cancelled = false
     private var destroyed = false
 
-    // text mode
-    private val input: EditText = a.field(L("Type or paste text…", "Saisissez ou collez du texte…"), true, 5).apply { minLines = 5; maxLines = 10; gravity = Gravity.TOP or Gravity.START; setText(initial ?: "") }
-    private val resultBox = a.vbox { visibility = View.GONE }
-    private val resultText = a.text("", 16f, Th.ink).apply { setTextIsSelectable(true); setLineSpacing(0f, 1.25f) }
+    // text mode: two panels of the same shape (source and result), built once
+    private val textPage = a.vbox()
+    private val docPage = a.vbox()
+    private val bodyMin = a.dp(132)
+    private val input: EditText = a.field(L("Type or paste text…", "Saisissez ou collez du texte…"), false, 1).apply {
+        background = null; setPadding(0, 0, 0, 0); textSize = 16.5f; setLineSpacing(0f, 1.2f)
+        minHeight = bodyMin; maxLines = 12; gravity = Gravity.TOP or Gravity.START; setText(initial ?: "")
+    }
+    private val srcLabel = a.text("", 11f, Th.accent, true).apply { letterSpacing = 0.08f }
+    private val srcCount = a.text("", 11.5f, Th.sub)
+    private val resultLabel = a.text("", 11f, Th.accent, true).apply { letterSpacing = 0.08f }
+    private val engineText = a.text("", 11.5f, Th.accent, true)
+    private val resultText = a.text("", 16.5f, Th.ink).apply { setTextIsSelectable(true); setLineSpacing(0f, 1.2f); minHeight = bodyMin; gravity = Gravity.TOP or Gravity.START }
+    private val ctxLine = a.text("", 12.5f, Th.sub).apply { setLineSpacing(0f, 1.15f); visibility = View.GONE }
+    private val resultBody = a.vbox { put(resultText, MATCH, WRAP); put(ctxLine, MATCH, WRAP, 0f, 0, 10, 0, 0) }
+    private var resultCard: LinearLayout? = null
+    private var result = ""
     private val textStatus = a.text("", 12.5f, Th.sub).apply { setLineSpacing(0f, 1.15f) }
     private val textBar = BusyBar(a, Th.accent)
+
+    // context (the subject): shared by both modes
+    private var ctxId = Store.trCtx.takeIf { it == TrContext.AUTO || it == TrContext.NONE || TrContext.domain(it) != null } ?: TrContext.AUTO
+    private val ctxRows = ArrayList<LinearLayout>()
+    private val ctxHint = a.field(L("Optional: add context, e.g. “stock exchange course”", "Facultatif : ajoutez un contexte, ex. « cours de bourse »"), true, 1).apply { textSize = 14f }
+    private val smartBox = a.hbox()
 
     // document mode
     private var staged: Triple<File, String, String>? = null
@@ -96,6 +121,8 @@ class TranslateScreen(private val a: MainActivity, initial: String? = null, priv
         root.put(a.vscroll { setPadding(a.dp(20), 0, a.dp(20), a.dp(40)); put(content) }, MATCH, 0, 1f)
         // leftovers of earlier jobs: staged copies after an hour, progress files after a week
         try { val now = System.currentTimeMillis(); dir().listFiles()?.forEach { f -> if ((f.name.startsWith("src_") && now - f.lastModified() > 3_600_000L) || (f.name.startsWith("ck_") && now - f.lastModified() > 7L * 86_400_000L)) f.delete() } } catch (e: Throwable) {}
+        buildText(); buildDoc(); drawSmart()
+        content.put(textPage, MATCH, WRAP); content.put(docPage, MATCH, WRAP)
         drawContent()
         if (preBook != null) stage(android.net.Uri.fromFile(Store.bookFile(preBook)))
         if (!initial.isNullOrBlank()) {
@@ -107,13 +134,14 @@ class TranslateScreen(private val a: MainActivity, initial: String? = null, priv
     // ---------------------------------------------------------------- languages
     private fun drawLangs() {
         Store.trSrc = src; Store.trDst = dst; Store.saveState()
+        srcLabel.text = Tr.name(src).uppercase(); resultLabel.text = Tr.name(dst).uppercase()
         langBar.removeAllViews()
         fun pick(isSrc: Boolean) = a.text(Tr.name(if (isSrc) src else dst), 15f, Th.ink, true).apply {
-            gravity = Gravity.CENTER; background = a.pressable(Th.card, 16f, Th.line); setPadding(a.dp(10), a.dp(12), a.dp(10), a.dp(12)); isClickable = true; maxLines = 1
+            gravity = Gravity.CENTER; background = a.pressable(Th.card, 16f, Th.line); setPadding(a.dp(10), 0, a.dp(10), 0); minHeight = a.dp(48); isClickable = true; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
             setOnClickListener { if (!busy) langSheet(isSrc) }
         }
         langBar.put(pick(true), 0, WRAP, 1f)
-        langBar.put(a.iconBtn(R.drawable.ic_swap, L("Swap languages", "Inverser les langues"), Th.accent) { if (!busy) { val t = src; src = dst; dst = t; drawLangs(); if (resultBox.visibility == View.VISIBLE) { input.setText(resultText.text); resultBox.visibility = View.GONE } } }, a.dp(44), a.dp(44), 0f, 4, 0, 4, 0)
+        langBar.put(a.iconBtn(R.drawable.ic_swap, L("Swap languages", "Inverser les langues"), Th.accent) { if (!busy) { val t = src; src = dst; dst = t; drawLangs(); if (result.isNotBlank()) input.setText(result); showResult("") } }, a.dp(44), a.dp(44), 0f, 4, 0, 4, 0)
         langBar.put(pick(false), 0, WRAP, 1f)
     }
 
@@ -136,61 +164,163 @@ class TranslateScreen(private val a: MainActivity, initial: String? = null, priv
     }
 
     // ---------------------------------------------------------------- screens
-    private fun drawContent() { content.removeAllViews(); if (docMode) drawDoc() else drawText() }
+    /** Both pages are built once and only shown or hidden: rebuilding them re-used views that still had a parent, which crashed when you went Text -> Document -> Text. */
+    private fun drawContent() { textPage.visibility = if (docMode) View.GONE else View.VISIBLE; docPage.visibility = if (docMode) View.VISIBLE else View.GONE }
 
-    private fun drawText() {
-        content.put(input, MATCH, WRAP, 0f, 0, 0, 0, 10)
-        content.put(a.hbox {
-            gravity = Gravity.CENTER_VERTICAL
-            put(a.iconBtn(R.drawable.ic_mic, L("Dictate", "Dicter"), Th.accent) { SpeechUi.dictate(a, L("Use this text", "Utiliser ce texte")) { t -> input.append((if (input.text.isBlank()) "" else " ") + t) } })
-            put(a.iconBtn(R.drawable.ic_lens, L("Scan text with the camera", "Scanner du texte avec la caméra"), Th.accent) { a.push(LensScreen(a)) })
-            put(a.iconBtn(R.drawable.ic_paste, L("Paste", "Coller"), Th.accent) {
+    private fun hideKeyboard() { try { (a.getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(input.windowToken, 0); input.clearFocus() } catch (e: Throwable) {} }
+
+    /** The two panels of the text translator are made by the same function, so they always have the same shape. */
+    private fun card(label: View, right: View, body: View, footerLeft: List<View>, footerRight: View?): LinearLayout = a.vbox {
+        background = a.rounded(Th.card, 20f, Th.line)
+        put(a.hbox { minimumHeight = a.dp(20); put(label, 0, WRAP, 1f); put(right, WRAP, WRAP) }, MATCH, WRAP, 0f, 18, 14, 18, 0)
+        put(body, MATCH, WRAP, 0f, 18, 8, 18, 10)
+        put(View(a).apply { setBackgroundColor(Th.line) }, MATCH, 1, 0f, 14, 0, 14, 0)
+        put(a.hbox { minimumHeight = a.dp(52); setPadding(a.dp(6), a.dp(4), a.dp(10), a.dp(4)); for (v in footerLeft) put(v, a.dp(44), a.dp(44)); put(View(a), 0, 1, 1f); if (footerRight != null) put(footerRight, WRAP, WRAP) }, MATCH, WRAP)
+    }
+
+    private fun labeled(res: Int, label: String, tint: Int = Th.accent, onClick: () -> Unit): View = a.hbox {
+        background = a.pressable(Th.field, 18f); setPadding(a.dp(12), 0, a.dp(14), 0); minimumHeight = a.dp(36); isClickable = true
+        put(a.icon(res, tint, 16), a.dp(16), a.dp(16), 0f, 0, 0, 6, 0)
+        put(a.text(label, 13.5f, tint, true), WRAP, WRAP)
+        setOnClickListener { onClick() }
+    }
+
+    private fun buildText() {
+        input.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(x: CharSequence?, s1: Int, c: Int, a1: Int) {}
+            override fun onTextChanged(x: CharSequence?, s1: Int, b: Int, c: Int) { srcCount.text = if (x.isNullOrEmpty()) "" else L("${x.length} characters", "${x.length} caractères") }
+            override fun afterTextChanged(x: Editable?) {}
+        })
+        srcCount.text = if (input.text.isEmpty()) "" else L("${input.text.length} characters", "${input.text.length} caractères")
+        val source = card(srcLabel, srcCount, input, listOf(
+            a.iconBtn(R.drawable.ic_mic, L("Dictate", "Dicter"), Th.accent, 20) { SpeechUi.dictate(a, L("Use this text", "Utiliser ce texte")) { t -> input.append((if (input.text.isBlank()) "" else " ") + t) } },
+            a.iconBtn(R.drawable.ic_lens, L("Scan text with the camera", "Scanner du texte avec la caméra"), Th.accent, 20) { a.push(LensScreen(a)) },
+            a.iconBtn(R.drawable.ic_paste, L("Paste", "Coller"), Th.accent, 20) {
                 val c = (a.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClip?.getItemAt(0)?.coerceToText(a)?.toString()
                 if (!c.isNullOrBlank()) input.append(c) else a.toast(L("Nothing to paste.", "Rien à coller."))
+            }),
+            labeled(R.drawable.ic_close, L("Clear", "Effacer"), Th.sub) { input.setText(""); showResult("") })
+
+        val resCard = card(resultLabel, engineText, resultBody, listOf(
+            a.iconBtn(R.drawable.ic_copy, L("Copy", "Copier"), Th.accent, 20) { if (result.isNotBlank()) { (a.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Notia", result)); a.toast(L("Copied.", "Copié.")) } },
+            a.iconBtn(R.drawable.ic_share, L("Share", "Partager"), Th.accent, 20) { if (result.isNotBlank()) Exporter.shareText(a, result) }),
+            labeled(R.drawable.ic_doc, L("Save as note", "Enregistrer en note")) {
+                if (result.isNotBlank()) {
+                    val n = NoteMaker.create(L("Translation", "Traduction") + " " + Tr.name(src) + " → " + Tr.name(dst), NoteMaker.htmlOfText(result))
+                    a.toast(L("Saved as a note.", "Enregistré comme note.")); a.push(EditorScreen(a, n.id))
+                }
             })
-            put(a.iconBtn(R.drawable.ic_close, L("Clear", "Effacer"), Th.sub) { input.setText(""); resultBox.visibility = View.GONE })
-            put(View(a), 0, 1, 1f)
-        }, MATCH, WRAP, 0f, 0, 0, 0, 10)
-        content.put(a.pill(L("Translate", "Traduire")) { translateText() }, MATCH, WRAP, 0f, 0, 0, 0, 8)
-        content.put(textBar, MATCH, WRAP)
-        content.put(textStatus, MATCH, WRAP, 0f, 2, 4, 2, 8)
-        resultBox.removeAllViews()
-        resultBox.put(a.vbox {
-            background = a.rounded(Th.card, 18f, Th.line); setPadding(a.dp(16), a.dp(14), a.dp(16), a.dp(10))
-            put(a.text(Tr.name(dst).uppercase(), 11f, Th.accent, true).apply { letterSpacing = 0.08f }, MATCH, WRAP, 0f, 0, 0, 0, 8)
-            put(resultText)
-            put(a.hbox {
-                put(a.text(L("Copy", "Copier"), 13.5f, Th.accent, true).apply { setPadding(a.dp(4), a.dp(12), a.dp(14), a.dp(6)); isClickable = true
-                    setOnClickListener { (a.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Notia", resultText.text)); a.toast(L("Copied.", "Copié.")) } })
-                put(a.text(L("Save as note", "Enregistrer en note"), 13.5f, Th.accent, true).apply { setPadding(a.dp(8), a.dp(12), a.dp(14), a.dp(6)); isClickable = true
-                    setOnClickListener {
-                        val n = NoteMaker.create(L("Translation", "Traduction") + " " + Tr.name(src) + " → " + Tr.name(dst), NoteMaker.htmlOfText(resultText.text.toString()))
-                        a.toast(L("Saved as a note.", "Enregistré comme note.")); a.push(EditorScreen(a, n.id))
-                    } })
-            })
-        }, MATCH, WRAP)
-        content.put(resultBox, MATCH, WRAP)
+        resultCard = resCard
+
+        textPage.put(source, MATCH, WRAP, 0f, 0, 0, 0, 14)
+        textPage.put(contextBox(true), MATCH, WRAP, 0f, 0, 0, 0, 14)
+        textPage.put(a.pill(L("Translate", "Traduire")) { translateText() }, MATCH, WRAP, 0f, 0, 0, 0, 8)
+        textPage.put(textBar, MATCH, WRAP)
+        textPage.put(textStatus, MATCH, WRAP, 0f, 2, 4, 2, 8)
+        textPage.put(resCard, MATCH, WRAP, 0f, 0, 6, 0, 0)
+        showResult("")
+    }
+
+    /** What the panel shows: the translation, or a quiet placeholder. The buttons of the panel dim while there is nothing to act on. */
+    private fun showResult(t: String, badge: String = "", note: String = "") {
+        result = t
+        val has = t.isNotBlank()
+        resultText.text = if (has) t else L("Your translation appears here.", "Votre traduction apparaît ici.")
+        resultText.setTextColor(if (has) Th.ink else Th.sub)
+        engineText.text = badge
+        ctxLine.text = note; ctxLine.visibility = if (note.isBlank()) View.GONE else View.VISIBLE
+        resultCard?.let { c -> val foot = c.getChildAt(c.childCount - 1); foot.alpha = if (has) 1f else 0.35f }
+    }
+
+    // ---- context: the field the text belongs to decides what an ambiguous word means
+    private fun fillCtx(row: LinearLayout) {
+        row.removeAllViews()
+        fun add(id: String, label: String) = row.put(a.chip(label, ctxId == id, 0, { if (!busy) { ctxId = id; Store.trCtx = id; Store.saveState(); ctxRows.forEach { fillCtx(it) } } }), WRAP, WRAP, 0f, 0, 0, 8, 0)
+        add(TrContext.AUTO, L("Auto", "Auto"))
+        for (d in TrContext.DOMAINS) add(d.id, if (Store.lang == "fr") d.fr else d.en)
+        add(TrContext.NONE, L("General", "Général"))
+    }
+
+    private fun drawSmart() {
+        smartBox.removeAllViews()
+        if (Groq.hasKey(a)) {
+            val on = Store.trSmart
+            smartBox.put(a.text(if (on) L("Smart AI · on", "IA intelligente · activée") else L("Smart AI · off", "IA intelligente · désactivée"), 12.5f, if (on) Th.accent else Th.sub, true).apply {
+                setPadding(a.dp(10), a.dp(6), 0, a.dp(6)); isClickable = true
+                setOnClickListener { Store.trSmart = !Store.trSmart; Store.saveState(); drawSmart() }
+            }, WRAP, WRAP)
+        } else {
+            smartBox.put(a.text(L("Enable smart AI", "Activer l’IA intelligente"), 12.5f, Th.accent, true).apply {
+                setPadding(a.dp(10), a.dp(6), 0, a.dp(6)); isClickable = true
+                setOnClickListener { AiUi.keySheet(a) { drawSmart() } }
+            }, WRAP, WRAP)
+        }
+    }
+
+    private fun contextBox(withHint: Boolean): View = a.vbox {
+        put(a.hbox {
+            put(a.text(L("CONTEXT", "CONTEXTE"), 11f, Th.accent, true).apply { letterSpacing = 0.08f }, 0, WRAP, 1f)
+            if (withHint) put(smartBox, WRAP, WRAP)
+        }, MATCH, WRAP, 0f, 2, 0, 2, 6)
+        val row = a.hbox(); ctxRows.add(row); fillCtx(row)
+        put(a.chipScroller(row, 0), MATCH, WRAP, 0f, 0, 0, 0, 8)
+        if (withHint) {
+            put(ctxHint, MATCH, WRAP, 0f, 0, 0, 0, 6)
+            put(a.text(L("The subject changes the meaning of words: “bourse” is the stock exchange in a law course and a scholarship in education.", "Le sujet change le sens des mots : « bourse » est la Bourse dans un cours de droit et une aide financière en éducation."), 12f, Th.sub).apply { setLineSpacing(0f, 1.15f) }, MATCH, WRAP, 0f, 2, 0, 2, 0)
+        } else put(a.text(L("Auto reads the subject from the document. Pick one to be sure.", "Auto lit le sujet dans le document. Choisissez-en un pour être sûr."), 12f, Th.sub), MATCH, WRAP, 0f, 2, 0, 2, 0)
+    }
+
+    /** If the text is clearly in another language than the one chosen, translate from the language it is in. */
+    private fun autoDirection(t: String): String {
+        val d = DocText.detect(t) ?: return ""
+        if (d == src || Tr.LANGS.none { it.first == d }) return ""
+        if (d == dst) { val x = src; src = dst; dst = x } else src = d
+        drawLangs()
+        return L("This text is in ${Tr.name(d)}: translating ${Tr.name(src)} → ${Tr.name(dst)}.", "Ce texte est en ${Tr.name(d)} : traduction ${Tr.name(src)} → ${Tr.name(dst)}.")
     }
 
     private fun translateText() {
         if (busy) return
-        val t = DocText.unwrap(input.text.toString().trim())
-        if (t.isBlank()) { a.toast(L("Type or paste some text first.", "Saisissez ou collez d’abord du texte.")); return }
-        busy = true; cancelled = false; textBar.setBusy(true); resultBox.visibility = View.GONE
-        textStatus.text = L("Preparing the ${Tr.name(src)} → ${Tr.name(dst)} models…", "Préparation des modèles ${Tr.name(src)} → ${Tr.name(dst)}…")
+        val raw = input.text.toString().trim()
+        if (raw.isBlank()) { a.toast(L("Type or paste some text first.", "Saisissez ou collez d’abord du texte.")); return }
+        val t = if (DocText.looksWrapped(raw)) DocText.unwrap(raw) else raw      // a list typed line by line keeps its lines
+        val dirNote = autoDirection(t)
+        hideKeyboard()
         val s = src; val d = dst
+        val hint = ctxHint.text.toString().trim()
+        val fields = TrContext.fields(ctxId, t, s, hint)
+        val smart = Store.trSmart && SmartTr.available(a) && t.length <= SmartTr.MAX_CHARS
+        val fr = Store.lang == "fr"
+        busy = true; cancelled = false; textBar.setBusy(true); showResult("")
+        textStatus.text = (if (dirNote.isNotEmpty()) dirNote + "\n" else "") + (if (smart) L("Translating in context…", "Traduction en contexte…") else L("Preparing the ${Tr.name(s)} → ${Tr.name(d)} models…", "Préparation des modèles ${Tr.name(s)} → ${Tr.name(d)}…"))
         Thread {
-            var out: String? = null; var err: String? = null
-            val eng = Tr.Engine(s, d)
-            try {
-                eng.prepare({ destroyed }) { sec -> if (sec >= 2) a.post(Runnable { if (!destroyed) textStatus.text = L("Downloading the language models (about 30 MB each, once)… ${sec}s", "Téléchargement des modèles de langue (environ 30 Mo chacun, une seule fois)… ${sec}s") }) }
-                a.post(Runnable { if (!destroyed) textStatus.text = L("Translating…", "Traduction…") })
-                out = eng.text(t) { destroyed }
-            } catch (e: Tr.Fail) { err = failText(e) } catch (e: Throwable) { err = L("The translation failed. Try again.", "La traduction a échoué. Réessayez.") } finally { eng.close() }
+            var out: String? = null; var err: String? = null; var badge = ""; var note = ""
+            var lastPost = 0L
+            if (smart) try {
+                val r = SmartTr.translate(a, s, d, t, fields.map { TrContext.label(it, false) }, hint, { destroyed }, { sec -> a.post(Runnable { if (!destroyed) textStatus.text = L("Free limit reached, continuing in $sec s…", "Limite gratuite atteinte, reprise dans $sec s…") }) }) { part ->
+                    val now = SystemClock.uptimeMillis()
+                    if (part.isNotBlank() && now - lastPost > 100) { lastPost = now; a.post(Runnable { if (!destroyed && busy) { textStatus.text = ""; resultText.text = part; resultText.setTextColor(Th.ink) } }) }
+                }
+                out = r.text; badge = L("● Smart AI", "● IA intelligente")
+                note = (if (r.domain.isNotBlank()) L("Context: ", "Contexte : ") + r.domain else "") + r.notes.joinToString("") { "  ·  $it" }.let { if (r.domain.isBlank()) it.removePrefix("  ·  ") else it }
+            } catch (e: Tr.Fail) { if (e.kind == "cancelled") err = failText(e) }
+            catch (e: Throwable) { note = L("The AI could not answer right now, so your phone translated.", "L’IA n’a pas pu répondre, votre téléphone a donc traduit.") }
+            if (out == null && err == null) {
+                val rw = TrContext.rewrite(t, s, fields)
+                val eng = Tr.Engine(s, d)
+                try {
+                    eng.prepare({ destroyed }) { sec -> if (sec >= 2) a.post(Runnable { if (!destroyed) textStatus.text = L("Downloading the language models (about 30 MB each, once)… ${sec}s", "Téléchargement des modèles de langue (environ 30 Mo chacun, une seule fois)… ${sec}s") }) }
+                    a.post(Runnable { if (!destroyed) textStatus.text = L("Translating…", "Traduction…") })
+                    out = eng.text(rw.text) { destroyed }
+                    badge = L("On your phone", "Sur votre téléphone")
+                    val ctxNote = TrContext.summary(fields, rw.applied, fr)
+                    note = listOf(note, ctxNote).filter { it.isNotBlank() }.joinToString("\n")
+                } catch (e: Tr.Fail) { err = failText(e) } catch (e: Throwable) { err = L("The translation failed. Try again.", "La traduction a échoué. Réessayez.") } finally { eng.close() }
+            }
             a.post(Runnable {
                 busy = false; if (destroyed) return@Runnable
                 textBar.setBusy(false)
-                if (out != null) { textStatus.text = ""; resultText.text = out; resultBox.visibility = View.VISIBLE } else textStatus.text = err ?: ""
+                if (out != null) { textStatus.text = ""; showResult(out!!, badge, note) } else { textStatus.text = err ?: ""; showResult("") }
             })
         }.start()
     }
@@ -202,16 +332,16 @@ class TranslateScreen(private val a: MainActivity, initial: String? = null, priv
     }
 
     // ---------------------------------------------------------------- documents
-    private fun drawDoc() {
-        content.put(a.vbox {
+    private fun buildDoc() {
+        docPage.put(a.vbox {
             background = a.rounded(Th.card, 20f, Th.line); setPadding(a.dp(18), a.dp(16), a.dp(18), a.dp(16))
             put(a.text(L("Translate a whole document", "Traduire un document entier"), 17f, Th.ink, true), MATCH, WRAP, 0f, 0, 0, 0, 6)
             put(a.text(L("PDF, EPUB, MOBI, DOCX or TXT. Headings, paragraphs and lists keep their order. Everything is done on your phone, even a 200-page book; keep Notia open and the screen on.", "PDF, EPUB, MOBI, DOCX ou TXT. Titres, paragraphes et listes gardent leur ordre. Tout se fait sur votre téléphone, même un livre de 200 pages ; gardez Notia ouvert et l’écran allumé."), 13.5f, Th.sub).apply { setLineSpacing(0f, 1.2f) }, MATCH, WRAP, 0f, 0, 0, 0, 14)
             put(a.pill(L("Choose a document", "Choisir un document")) { chooseFile() }, MATCH, WRAP, 0f, 0, 0, 0, 8)
             put(a.pill(L("From my library", "Depuis ma bibliothèque"), false) { fromLibrary() })
         }, MATCH, WRAP, 0f, 0, 0, 0, 14)
-        content.put(docInfo, MATCH, WRAP)
-        panel.removeAllViews()
+        docPage.put(contextBox(false), MATCH, WRAP, 0f, 0, 0, 0, 14)
+        docPage.put(docInfo, MATCH, WRAP)
         panel.put(a.vbox {
             background = a.rounded(Th.card, 20f, Th.line); setPadding(a.dp(18), a.dp(16), a.dp(18), a.dp(16))
             put(phase, MATCH, WRAP, 0f, 0, 0, 0, 10)
@@ -220,8 +350,8 @@ class TranslateScreen(private val a: MainActivity, initial: String? = null, priv
             put(detail, MATCH, WRAP, 0f, 0, 8, 0, 12)
             put(a.pill(L("Cancel", "Annuler"), false) { cancelled = true; phase.text = L("Stopping…", "Arrêt…") })
         }, MATCH, WRAP, 0f, 0, 0, 0, 14)
-        content.put(panel, MATCH, WRAP)
-        content.put(doneBox, MATCH, WRAP)
+        docPage.put(panel, MATCH, WRAP)
+        docPage.put(doneBox, MATCH, WRAP)
         drawStaged()
     }
 
@@ -281,7 +411,7 @@ class TranslateScreen(private val a: MainActivity, initial: String? = null, priv
 
     private fun sizeText(n: Long) = if (n >= 1024 * 1024) String.format("%.1f MB", n / 1048576.0) else (n / 1024).toString() + " KB"
 
-    private fun ckpt(s: Triple<File, String, String>): File = File(dir(), "ck_" + (s.third + s.first.length() + src + dst).hashCode().toString(16) + ".part")
+    private fun ckpt(s: Triple<File, String, String>): File = File(dir(), "ck_" + (s.third + s.first.length() + src + dst + ctxId + ctxHint.text).hashCode().toString(16) + ".part")
     private fun esc(t: String) = t.replace("\\", "\\\\").replace("\n", "\\n").replace("\t", "\\t")
     private fun unesc(t: String): String { val sb = StringBuilder(); var i = 0; while (i < t.length) { val c = t[i]; if (c == '\\' && i + 1 < t.length) { i++; sb.append(when (t[i]) { 'n' -> '\n'; 't' -> '\t'; else -> t[i] }) } else sb.append(c); i++ }; return sb.toString() }
 
@@ -293,13 +423,17 @@ class TranslateScreen(private val a: MainActivity, initial: String? = null, priv
         val title = L("Translating", "Traduction en cours")
         KeepAlive.start(a, title, s.third, -1)
         phase.text = L("Reading the document…", "Lecture du document…"); detail.text = ""; line.fraction = 0f; line.visibility = View.GONE; indet.setBusy(true)
-        val from = src; val to = dst
+        val from = src; val to = dst; val ctx = ctxId; val ctxHintText = ctxHint.text.toString().trim()
         Thread {
-            var html: String? = null; var noteTitle = ""; var err: String? = null; var words = 0; var skipped = 0
+            var html: String? = null; var partHtmls: List<String> = emptyList(); var noteTitle = ""; var err: String? = null; var words = 0; var skipped = 0
             val eng = Tr.Engine(from, to)
             try {
                 val blocks = DocExtract.read(a, s.first, s.second, { i, n -> if (i % 5 == 0 || i == n) a.post(Runnable { if (!destroyed) detail.text = L("Reading page $i of $n…", "Lecture de la page $i sur $n…") }) }, { cancelled || destroyed })
                 if (blocks.none { it.translatable }) throw IllegalStateException("empty")
+                // the subject of the whole document decides what its ambiguous words mean
+                val sample = StringBuilder(); for (b in blocks) { if (b.translatable) { sample.append(b.text).append('\n'); if (sample.length > 8000) break } }
+                val fields = TrContext.fields(ctx, sample.toString(), from, ctxHintText)
+                fun prep(t: String) = TrContext.rewrite(t, from, fields).text
                 a.post(Runnable { if (!destroyed) { phase.text = L("Preparing the language models…", "Préparation des modèles de langue…"); detail.text = "" } })
                 eng.prepare({ cancelled || destroyed }) { sec -> if (sec >= 2) a.post(Runnable { if (!destroyed) detail.text = L("Downloading the models (about 30 MB each, once)… ${sec}s", "Téléchargement des modèles (environ 30 Mo chacun, une fois)… ${sec}s") }) }
 
@@ -336,7 +470,9 @@ class TranslateScreen(private val a: MainActivity, initial: String? = null, priv
 
                 // two translators side by side when the phone has the memory for it
                 val memClass = (a.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager).memoryClass
-                val workers = if (batches.size >= 4 && memClass >= 192 && Runtime.getRuntime().availableProcessors() >= 4) 2 else 1
+                val mi = android.app.ActivityManager.MemoryInfo().also { (a.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager).getMemoryInfo(it) }
+                val roomy = mi.totalMem >= 5_500_000_000L && android.os.Build.VERSION.SDK_INT >= 29
+                val workers = if (batches.size >= 4 && roomy && memClass >= 256 && Runtime.getRuntime().availableProcessors() >= 6) 2 else 1
                 val shared = Tr.newCache()
                 val next = java.util.concurrent.atomic.AtomicInteger(0)
                 val lock = Any()
@@ -350,7 +486,7 @@ class TranslateScreen(private val a: MainActivity, initial: String? = null, priv
                                 val k = next.getAndIncrement(); if (k >= batches.size) break
                                 val ids = batches[k]
                                 val res: List<String> = try {
-                                    if (ids.size == 1) listOf(e2.text(blocks[ids[0]].text) { stop.get() }) else e2.batch(ids.map { blocks[it].text }) { stop.get() }
+                                    if (ids.size == 1) listOf(e2.text(prep(blocks[ids[0]].text)) { stop.get() }) else e2.batch(ids.map { prep(blocks[it].text) }) { stop.get() }
                                 } catch (e: Tr.Fail) {
                                     if (e.kind == "cancelled") break
                                     skippedN.addAndGet(ids.size); ids.map { blocks[it].text }          // a stubborn paragraph stays as it was instead of ending the job
@@ -392,7 +528,8 @@ class TranslateScreen(private val a: MainActivity, initial: String? = null, priv
                 for ((i, b) in blocks.withIndex()) texts2.add(texts[i] ?: b.text)
                 try { out?.close() } catch (e: Throwable) {}
                 a.post(Runnable { if (!destroyed) { phase.text = L("Building the document…", "Construction du document…"); line.fraction = 1f; detail.text = "" } })
-                html = DocText.toHtml(blocks, texts2)
+                html = DocText.toHtml(blocks, texts2)               // the whole document, for the PDF
+                partHtmls = DocText.parts(blocks, texts2)           // and notes of a comfortable size
                 noteTitle = (s.third.substringBeforeLast('.', s.third) + " (" + to.uppercase() + ")").take(100)
                 try { ck.delete() } catch (e: Throwable) {}
             } catch (e: Tr.Fail) { err = failText(e) }
@@ -401,26 +538,35 @@ class TranslateScreen(private val a: MainActivity, initial: String? = null, priv
             catch (e: IllegalStateException) { err = L("No text was found in this document (a scan with unreadable text?).", "Aucun texte trouvé dans ce document (scan illisible ?).") }
             catch (e: Throwable) { err = L("The document could not be translated. Try again: your progress is kept.", "Le document n’a pas pu être traduit. Réessayez : votre progression est conservée.") }
             finally { eng.close(); KeepAlive.stop(a) }
-            val h = html; val w = words; val sk = skipped; val nt = noteTitle
+            val h = html; val parts = partHtmls; val w = words; val sk = skipped; val nt = noteTitle
             a.post(Runnable {
                 busy = false; a.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                // the note is made here, on the main thread: the store is not safe to change from the worker
-                var n: Note? = null
+                // the notes are made here, on the main thread: the store is not safe to change from the worker.
+                // A long document becomes several notes ("part 3/8") so that each one opens and exports easily.
+                val made = ArrayList<Note>()
                 if (h != null) try {
-                    n = NoteMaker.create(nt, h)
                     val cat = Store.cats.firstOrNull { it.name == "Translations" || it.name == "Traductions" } ?: Store.addCat(L("Translations", "Traductions"))
-                    n.cat = cat.id; Store.touch(n); Store.flush(); Store.changed()
-                } catch (e: Throwable) { n = null; err = L("The translation is done but could not be saved. Try again: your progress is kept.", "La traduction est terminée mais n’a pas pu être enregistrée. Réessayez : votre progression est conservée.") }
+                    for ((i, ph) in parts.ifEmpty { listOf(h) }.withIndex()) {
+                        val n = NoteMaker.create(if (parts.size > 1) "$nt · ${i + 1}/${parts.size}" else nt, ph)
+                        n.cat = cat.id; Store.touch(n); made.add(n)
+                    }
+                    Store.flush(); Store.changed()
+                    resultHtml = h; resultTitle = nt
+                } catch (e: Throwable) { made.clear(); err = L("The translation is done but could not be saved. Try again: your progress is kept.", "La traduction est terminée mais n’a pas pu être enregistrée. Réessayez : votre progression est conservée.") }
                 if (destroyed) return@Runnable
                 indet.setBusy(false); panel.visibility = View.GONE
-                if (n != null) { resultNote = n; showDone(n, w, sk) } else if (err != null) a.toast(err!!)
+                if (made.isNotEmpty()) { resultNote = made[0]; showDone(made, w, sk) } else if (err != null) a.toast(err!!)
             })
         }.start()
     }
 
     private fun etaText(s: Int) = if (s >= 3600) (s / 3600).toString() + " h " + (s % 3600 / 60) + " min" else if (s >= 90) (s / 60).toString() + " min" else "$s s"
 
-    private fun showDone(n: Note, words: Int, skipped: Int) {
+    private var resultHtml: String? = null
+    private var resultTitle = ""
+
+    private fun showDone(notes: List<Note>, words: Int, skipped: Int) {
+        val n = notes[0]
         doneBox.removeAllViews(); doneBox.visibility = View.VISIBLE
         doneBox.put(a.vbox {
             background = a.rounded(Th.card, 20f, Th.line); setPadding(a.dp(18), a.dp(16), a.dp(18), a.dp(16))
@@ -428,40 +574,43 @@ class TranslateScreen(private val a: MainActivity, initial: String? = null, priv
                 put(a.icon(R.drawable.ic_check_circle, Th.accent, 26), a.dp(26), a.dp(26), 0f, 0, 0, 10, 0)
                 put(a.text(L("Translation finished", "Traduction terminée"), 17f, Th.ink, true), 0, WRAP, 1f)
             }, MATCH, WRAP, 0f, 0, 0, 0, 6)
-            put(a.text(L("Saved as a separate note in “Translations”: ${n.title}. About $words words.", "Enregistré comme note séparée dans « Traductions » : ${n.title}. Environ $words mots.") + (if (skipped > 0) "\n" + L("$skipped paragraph(s) could not be translated and were kept as they were.", "$skipped paragraphe(s) n’ont pas pu être traduits et sont restés tels quels.") else ""), 13.5f, Th.sub).apply { setLineSpacing(0f, 1.2f) }, MATCH, WRAP, 0f, 0, 0, 0, 14)
-            put(a.pill(L("Open the note", "Ouvrir la note")) { a.push(EditorScreen(a, n.id)) }, MATCH, WRAP, 0f, 0, 0, 0, 8)
-            put(a.pill(L("Read as PDF in my library", "Lire en PDF dans ma bibliothèque"), false) { savePdf(n, 2) }, MATCH, WRAP, 0f, 0, 0, 0, 8)
-            put(a.pill(L("Save as PDF", "Enregistrer en PDF"), false) { savePdf(n, 0) }, MATCH, WRAP, 0f, 0, 0, 0, 8)
-            put(a.pill(L("Share as PDF", "Partager en PDF"), false) { savePdf(n, 1) })
+            val where = if (notes.size > 1) L("Saved as ${notes.size} notes in “Translations” (one per part, so each opens and exports quickly): ${resultTitle}. About $words words.", "Enregistré en ${notes.size} notes dans « Traductions » (une par partie, pour qu’elles s’ouvrent et s’exportent vite) : ${resultTitle}. Environ $words mots.")
+                else L("Saved as a separate note in “Translations”: ${n.title}. About $words words.", "Enregistré comme note séparée dans « Traductions » : ${n.title}. Environ $words mots.")
+            put(a.text(where + (if (skipped > 0) "\n" + L("$skipped paragraph(s) could not be translated and were kept as they were.", "$skipped paragraphe(s) n’ont pas pu être traduits et sont restés tels quels.") else ""), 13.5f, Th.sub).apply { setLineSpacing(0f, 1.2f) }, MATCH, WRAP, 0f, 0, 0, 0, 14)
+            put(a.pill(if (notes.size > 1) L("Open part 1", "Ouvrir la partie 1") else L("Open the note", "Ouvrir la note")) { a.push(EditorScreen(a, n.id)) }, MATCH, WRAP, 0f, 0, 0, 0, 8)
+            put(a.pill(L("Read as PDF in my library", "Lire en PDF dans ma bibliothèque"), false) { savePdf(2) }, MATCH, WRAP, 0f, 0, 0, 0, 8)
+            put(a.pill(L("Save as PDF", "Enregistrer en PDF"), false) { savePdf(0) }, MATCH, WRAP, 0f, 0, 0, 0, 8)
+            put(a.pill(L("Share as PDF", "Partager en PDF"), false) { savePdf(1) })
         }, MATCH, WRAP, 0f, 0, 0, 0, 12)
     }
 
     private var pdfBusy = false
 
-    /** [mode] 0 save in Documents/Notia, 1 share, 2 add to the library. The PDF is built on a worker thread; a long document takes a little while. */
-    private fun savePdf(n: Note, mode: Int) {
+    /**
+     * [mode] 0 save in Documents/Notia, 1 share, 2 add to the library. The PDF is built from the whole translation in a helper process:
+     * even a 400-page document cannot take Notia down, and if the helper ever fails you get a message and nothing else happens.
+     */
+    private fun savePdf(mode: Int) {
+        val html = resultHtml ?: return
         if (pdfBusy) { a.toast(L("The PDF is already being built…", "Le PDF est déjà en cours de création…")); return }
         pdfBusy = true
         a.toast(L("Building the PDF… a long document can take a minute.", "Création du PDF… un long document peut prendre une minute."))
         a.requestStorage { ok ->
-            Thread {
-                var msg: String? = null; var file: File? = null
-                try {
-                    val bytes = Exporter.pdfBytes(n)
-                    file = Exporter.write(a, n.title.replace(Regex("[^\\p{L}\\p{N} _.-]"), "").trim().ifEmpty { "Translation" } + ".pdf", bytes)
-                    when (mode) {
-                        2 -> { Library.import(a, android.net.Uri.fromFile(file)); msg = L("Added to your library as a PDF.", "Ajouté à votre bibliothèque en PDF.") }
-                        0 -> { val where = if (ok) ScanStore.save(a, file) else null
-                            msg = if (where != null) L("PDF saved in Documents/Notia.", "PDF enregistré dans Documents/Notia.") else L("The PDF could not be saved to your storage. Use “Read as PDF in my library” or Share.", "Le PDF n’a pas pu être enregistré sur votre stockage. Utilisez « Lire en PDF dans ma bibliothèque » ou Partager.") }
-                    }
-                } catch (e: OutOfMemoryError) { msg = L("This document is too large to turn into a PDF in one go. Try again after closing other apps.", "Ce document est trop volumineux pour être converti en PDF d’un coup. Réessayez après avoir fermé d’autres applications.")
-                } catch (e: Throwable) { msg = L("The PDF could not be created.", "Le PDF n’a pas pu être créé.") }
-                val f = file
-                a.post(Runnable {
-                    pdfBusy = false
-                    if (mode == 1 && f != null && msg == null) Exporter.shareFile(a, f, Exporter.MIME_PDF) else if (msg != null) a.toast(msg)
-                })
-            }.start()
+            PdfJob.make(a, resultTitle, html) { file, why ->
+                if (file == null) { pdfBusy = false; a.toast(L("The PDF could not be created ($why). Try again after closing other apps.", "Le PDF n’a pas pu être créé ($why). Réessayez après avoir fermé d’autres applications.")); return@make }
+                when (mode) {
+                    1 -> { pdfBusy = false; Exporter.shareFile(a, file, Exporter.MIME_PDF) }
+                    2 -> Thread {
+                        var msg: String
+                        try { val b = Library.import(a, android.net.Uri.fromFile(file)); msg = L("Added to your library as a PDF.", "Ajouté à votre bibliothèque en PDF.") } catch (e: Throwable) { msg = L("The PDF was built but could not be added to the library.", "Le PDF a été créé mais n’a pas pu être ajouté à la bibliothèque.") }
+                        a.post(Runnable { pdfBusy = false; a.toast(msg) })
+                    }.start()
+                    else -> Thread {
+                        val where = if (ok) try { ScanStore.save(a, file) } catch (e: Throwable) { null } else null
+                        a.post(Runnable { pdfBusy = false; a.toast(if (where != null) L("PDF saved in Documents/Notia.", "PDF enregistré dans Documents/Notia.") else L("The PDF could not be saved to your storage. Use “Read as PDF in my library” or Share.", "Le PDF n’a pas pu être enregistré sur votre stockage. Utilisez « Lire en PDF dans ma bibliothèque » ou Partager.")) })
+                    }.start()
+                }
+            }
         }
     }
 

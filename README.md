@@ -103,7 +103,20 @@ Internet (AI, model downloads, transfer), Camera (Lens), Microphone (dictation),
 The translator adds native libraries for every processor type, which pushed the APK from about 7 MB to about 70 MB. Release builds are now **split per processor** (`arm64-v8a` for almost every phone since 2017, `armeabi-v7a` for old 32-bit phones) with compressed native libraries, so each APK is a fraction of that. Install the `arm64-v8a` file unless your phone is very old.
 
 ## Changelog
+
+### 1.3.0
+- **Translator**: source and result are two panels of the same shape; a context chip row (Auto, Law, Finance, Medicine, Education, Tech...) and an optional hint make translation contextual ("droit de la bourse" is now *stock exchange law*, not *scholarship law*). With a Groq key the "smart AI" path translates in context; without it, ambiguous words are rewritten before the on-device ML Kit translation. Fixed a crash when switching Text and Document modes, the single-line input, and line merging of typed lists.
+- **LaTeX export** (Notes > Share): Overleaf-ready `.zip` (main.tex + images), plain `.tex`, or Copy LaTeX. pdfLaTeX for Latin scripts, XeLaTeX automatically for Greek/Cyrillic/Arabic/CJK. A phone has no TeX engine, so the PDF is made by Overleaf (or any TeX).
+- **Notia AI** (renamed): conversation history drawer with Pinned, rename, delete (long-press or the three dots), clean one-line titles and previews with no Markdown symbols, **diagrams** (flowcharts drawn natively from a ```diagram block), a Settings switch for the "Export to Notes" button.
+- **Handwriting OCR**: pages are read twice (original and contrast-enhanced, upscaled) and the more confident reading wins; optional "Handwriting boost (AI)" in Settings re-reads doubtful pages with a vision model (off by default: the picture is sent to Groq).
+
 ### 1.2.3
+* **Stability on long documents (tested target: Android 9, 4 GB)**:
+  * Every note used to go through a heavy security-cleaning pass (several regex scans, up to three times) each time the app started; a note of hundreds of pages made the start slow and unstable. Clean notes now take a one-scan fast path.
+  * **PDFs are built in a helper process** (`:pdf`): if a very long document ever runs out of memory, only the helper stops and Notia shows a message instead of closing.
+  * **Long translations become several notes** (about 20 pages each, "part 3/8") in the Translations category; the full PDF is built separately ("Read as PDF in my library", "Save as PDF", "Share as PDF").
+  * **Recovery mode**: after two starts that never get going, very large notes are set aside (never deleted) and listed in Settings → Recovered notes, where they can be exported as PDF. The last crash report is shown once and can be shared with the developer.
+  * The editor offers PDF / Word export instead of opening notes over about 70 pages; two translators run side by side only on phones with 5.5 GB+ of RAM and Android 10+.
 * **Much faster document translation**: neighbouring paragraphs are translated together in one call (if the model ever changes the line count, each paragraph is redone alone, so order and content stay exact), repeated sentences are translated once, two translators run side by side on phones with enough memory, and Word / EPUB / PDF files are read chapter by chapter or page by page with no pictures and little memory, whatever their size.
 * New loading screen with the animated logo and **Made by Song Richard**.
 * **Large operations no longer freeze, restart or slow the app**: a 3000-paragraph translation can be exported to PDF in about a second (the PDF writer now folds typographic characters such as narrow spaces, arrows and ligatures into plain look-alikes and caps picture fallbacks, which used to eat all the memory); notes work out their text only when needed, so a huge note no longer slows the start of the app or the search; opening a very large note first offers PDF / Word export instead of loading a slow editor; the finished translation is saved on the main thread; the old "print through a web page" fallback is disabled for huge notes. New button: **Read as PDF in my library**.

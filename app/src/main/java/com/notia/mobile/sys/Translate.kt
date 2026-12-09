@@ -109,18 +109,6 @@ object Tr {
             return res.map { it ?: "" }
         }
 
-        /**
-         * Several short paragraphs in ONE call (each call has a fixed cost, so a book of thousands of paragraphs is several times faster).
-         * Returns one translation per part, or null when the model did not keep the line breaks: the caller then translates one by one.
-         */
-        fun batch(parts: List<String>): List<String>? {
-            val joined = parts.joinToString("\n")
-            if (joined.length > 800 || parts.any { it.contains('\n') }) return null
-            val r = one(joined)
-            val lines = r.split('\n')
-            return if (lines.size == parts.size && lines.none { it.isBlank() }) lines else null
-        }
-
         /** A text of any length: paragraphs ("\n") are kept, long ones are cut after sentences. */
         fun text(t: String, cancelled: () -> Boolean = { false }): String {
             val sb = StringBuilder()

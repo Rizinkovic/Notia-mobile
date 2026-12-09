@@ -18,7 +18,12 @@ private val RX_JS_Q = Regex("(href|src|action|formaction|xlink:href)\\s*=\\s*([\
 private val RX_JS_U = Regex("(href|src|action|formaction|xlink:href)\\s*=\\s*(javascript|vbscript):[^\\s>]*", RegexOption.IGNORE_CASE)
 
 /** Removes scripts, frames, inline handlers and javascript: links from untrusted note HTML. */
+// One cheap scan that is true whenever the thorough cleaning below could change anything. A note of thousands of paragraphs has
+// nothing to clean, and used to be re-scanned by five heavy patterns (up to three times) every time the app started.
+private val RX_QUICK = Regex("<\\s*/?\\s*($DANGEROUS)\\b|(javascript|vbscript)\\s*:|(?<=[\\s/\"'])on\\w+\\s*=", RegexOption.IGNORE_CASE)
+
 fun sanitize(h: String): String {
+    if (!RX_QUICK.containsMatchIn(h)) return h
     var s = h
     // repeat until stable so nested tricks such as <scr<script>ipt> cannot survive one pass
     for (i in 0 until 3) {

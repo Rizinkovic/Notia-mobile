@@ -231,7 +231,7 @@ class AiChatScreen(private val a: MainActivity, private val bookId: String, priv
 
     init {
         root.put(a.pageHeader({ a.pop() }, a.vbox {
-            put(a.text(L("AI assistant", "Assistant IA"), 16f, Th.ink, true))
+            put(a.text("Notia AI", 16f, Th.ink, true))
             put(a.text(book?.title ?: "", 12f, Th.sub).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }, MATCH, WRAP, 0f, 0, 2, 0, 0)
         }, a.iconBtn(R.drawable.ic_delete, L("Clear this chat", "Effacer cette discussion"), Th.sub) { clearChat() },
             a.iconBtn(R.drawable.ic_settings, L("AI settings", "Réglages de l’IA"), Th.ink) { AiUi.settingsSheet(a) }))
@@ -417,7 +417,7 @@ Style:
                 busy = false; busyBar.setBusy(false); setBusyUi(false)
                 if (t != null) { msgs.add(Msg(false, t, summary)); ChatStore.save(bookId, msgs) }   // kept even if the screen was left meanwhile
                 if (destroyed) return@Runnable
-                if (t != null) { bub.show(t); actions(bub, t, summary, true); follow(); if (summary && !stopRequested) offerExport(AiParse.source(t).body.trim()) }
+                if (t != null) { bub.show(t); actions(bub, t, summary, true); follow(); if (summary && !stopRequested && Store.exportToNotes) offerExport(AiParse.source(t).body.trim()) }
                 else if (e is Groq.ApiError && e.code == -1) { list.removeView(bub.row) }          // stopped before anything arrived
                 else {
                     bub.error(Groq.explain(e ?: Exception()))
@@ -447,10 +447,12 @@ Style:
         if (body.isEmpty()) return
         b.actionsRow.removeAllViews()
         b.actionsRow.put(action(L("Copy", "Copier")) { (a.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Notia", AiParse.plain(body))); a.toast(L("Copied.", "Copié.")) })
-        b.actionsRow.put(a.text(L("Export to Notes", "Exporter vers les notes"), 13f, Th.accentInk, true).apply {
+        if (Store.exportToNotes) {
+            b.actionsRow.put(a.text(L("Export to Notes", "Exporter vers les notes"), 13f, Th.accentInk, true).apply {
             background = a.rounded(Th.accent, 16f); setPadding(a.dp(14), a.dp(7), a.dp(14), a.dp(7)); isClickable = true
             setOnClickListener { exportToNotes(body, summary) }
         }, WRAP, WRAP, 0f, 4, 0, 0, 0)
+        }
         if (latest) {
             lastRegen?.visibility = View.GONE
             val r = action(L("Regenerate", "Régénérer")) { regenerate() }.also { lastRegen = it }
