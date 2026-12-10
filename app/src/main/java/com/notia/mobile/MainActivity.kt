@@ -311,6 +311,7 @@ class MainActivity : Activity(), MainActivityLike {
 
     override fun onResume() {
         super.onResume(); resumed = true
+        com.notia.mobile.sys.AppUpdate.installPending(this)
         stack.lastOrNull()?.onAppResume()
         if (Store.loaded) { Store.lastOpen = System.currentTimeMillis(); Reminders.scheduleAll(this) }
     }
