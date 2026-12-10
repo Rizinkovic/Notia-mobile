@@ -267,7 +267,7 @@ class SettingsScreen(private val a: MainActivity) : Screen() {
 
             put(cap(L("Updates", "Mises à jour")), MATCH, WRAP, 0f, 4, 0, 0, 8)
             put(group {
-                put(row(R.drawable.ic_refresh, L("Check for updates", "Rechercher des mises à jour"),
+                put(row(R.drawable.ic_cloud, L("Check for updates", "Rechercher des mises à jour"),
                     L("Download and install the latest Android build", "Télécharger et installer la dernière version Android"), chevron()) {
                     com.notia.mobile.sys.AppUpdate.checkAndDownload(a) { a.toast(it) }
                 })
