@@ -2,7 +2,7 @@ name: Build Notia APK (release)
 
 on:
   push:
-    branches: [mobile-app]
+    branches: [main, mobile-app]
     tags: ["v*"]
   workflow_dispatch:
 
