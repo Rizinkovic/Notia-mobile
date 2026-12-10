@@ -265,6 +265,14 @@ class SettingsScreen(private val a: MainActivity) : Screen() {
                 }
             }, MATCH, WRAP, 0f, 0, 0, 0, 18)
 
+            put(cap(L("Updates", "Mises à jour")), MATCH, WRAP, 0f, 4, 0, 0, 8)
+            put(group {
+                put(row(R.drawable.ic_refresh, L("Check for updates", "Rechercher des mises à jour"),
+                    L("Download and install the latest Android build", "Télécharger et installer la dernière version Android"), chevron()) {
+                    com.notia.mobile.sys.AppUpdate.checkAndDownload(a) { a.toast(it) }
+                })
+            }, MATCH, WRAP, 0f, 0, 0, 0, 18)
+
             put(cap(L("About", "À propos")), MATCH, WRAP, 0f, 4, 0, 0, 8)
             put(aboutCard(), MATCH, WRAP, 0f, 0, 0, 0, 10)
             put(group {
@@ -284,9 +292,7 @@ class SettingsScreen(private val a: MainActivity) : Screen() {
                 put(divider(), MATCH, 1, 0f, 52, 0, 0, 0)
                 put(row(R.drawable.ic_chat, L("Email", "E-mail"), EMAIL, chevron()) { mail() })
                 put(divider(), MATCH, 1, 0f, 52, 0, 0, 0)
-                // the Telegram logo keeps its own blue, so its tint is removed
-                put(row(R.drawable.ic_telegram, L("Join Us on Telegram", "Rejoignez-nous sur Telegram"), "t.me/songtechnologies", chevron()) { openUrl("https://t.me/songtechnologies") }
-                    .also { ((it as android.view.ViewGroup).getChildAt(0) as android.widget.ImageView).clearColorFilter() })
+                put(row(R.drawable.ic_telegram, L("Join Us on Telegram", "Rejoignez-nous sur Telegram"), "t.me/songtechnologies", chevron()) { openUrl("https://t.me/songtechnologies") })
             }, MATCH, WRAP, 0f, 0, 0, 0, 16)
             put(a.text(L("© 2026 Notia. All rights reserved.", "© 2026 Notia. Tous droits réservés."), 12f, Th.sub).apply { gravity = Gravity.CENTER }, MATCH, WRAP, 0f, 0, 4, 0, 0)
         }
