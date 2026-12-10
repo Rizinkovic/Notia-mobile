@@ -61,6 +61,8 @@ object Store {
     var trSrc = "fr"             // last translation direction
     var trDst = "en"
     var trCtx = "auto"           // translation context: auto, none, or a field id (law, finance...)
+    var webSearch = true         // Notia AI may look things up on the internet, only when a question needs it
+    var trCtxOn = true           // translator: use the subject (context) at all; off = plain literal translation
     var trSmart = true           // use the AI (Groq key) for contextual translation when a key is saved
     var lastOpen = 0L            // when the app was last used (drives the "come back" nudges)
     @Volatile var loaded = false
@@ -103,7 +105,7 @@ object Store {
             remInactive = s.optBoolean("remInactive", true); remBooks = s.optBoolean("remBooks", true); readTotal = s.optLong("readTotal", -1L)
             aiModel = s.optString("aiModel", ""); aiLen = s.optInt("aiLen", 1).coerceIn(0, 2); aiButton = s.optBoolean("aiButton", true); exportToNotes = s.optBoolean("exportToNotes", true); ocrAi = s.optBoolean("ocrAi", false); aiTab = s.optBoolean("aiTab", true)
             speechLang = s.optString("speechLang", "auto"); trSrc = s.optString("trSrc", "fr"); trDst = s.optString("trDst", "en")
-            trCtx = s.optString("trCtx", "auto"); trSmart = s.optBoolean("trSmart", true)
+            trCtx = s.optString("trCtx", "auto"); trSmart = s.optBoolean("trSmart", true); trCtxOn = s.optBoolean("trCtxOn", true); webSearch = s.optBoolean("webSearch", true)
             textZoom = s.optDouble("textZoom", 1.0).toFloat().coerceIn(0.6f, 3.0f); toolsAll = s.optBoolean("toolsAll", false); notifAsked = s.optBoolean("notifAsked", false); lastOpen = s.optLong("lastOpen", 0L)
             s.optJSONArray("cats")?.let { a -> for (i in 0 until a.length()) a.getJSONObject(i).let { cats.add(Cat(it.getString("id"), it.getString("name"), it.optString("color", CAT_COLORS[0]))) } }
         }
@@ -218,7 +220,7 @@ object Store {
             k == "state" -> jobs.add(File(dir, "state.json") to JSONObject().put("lang", lang).put("dark", dark)
                 .put("remInactive", remInactive).put("remBooks", remBooks).put("textZoom", textZoom.toDouble())
                 .put("toolsAll", toolsAll).put("notifAsked", notifAsked).put("lastOpen", lastOpen).put("readTotal", readTotal).put("aiModel", aiModel).put("aiLen", aiLen).put("aiButton", aiButton).put("exportToNotes", exportToNotes).put("ocrAi", ocrAi).put("aiTab", aiTab)
-                .put("speechLang", speechLang).put("trSrc", trSrc).put("trDst", trDst).put("trCtx", trCtx).put("trSmart", trSmart)
+                .put("speechLang", speechLang).put("trSrc", trSrc).put("trDst", trDst).put("trCtx", trCtx).put("trSmart", trSmart).put("trCtxOn", trCtxOn).put("webSearch", webSearch)
                 .put("cats", JSONArray().also { a -> cats.forEach { a.put(JSONObject().put("id", it.id).put("name", it.name).put("color", it.color)) } }).toString())
             k == "tasks" -> jobs.add(File(dir, "tasks.json") to JSONArray().also { a -> tasks.forEach { a.put(JSONObject().put("id", it.id).put("title", it.title).put("due", it.due ?: JSONObject.NULL).put("done", it.done).put("armed", it.armed)) } }.toString())
             k == "lib" -> jobs.add(File(dir, "library.json") to JSONArray().also { a -> books.forEach { b ->

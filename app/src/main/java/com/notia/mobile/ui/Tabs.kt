@@ -233,6 +233,9 @@ class SettingsScreen(private val a: MainActivity) : Screen() {
                 put(row(R.drawable.ic_doc, L("“Export to Notes” button", "Bouton « Exporter vers les notes »"), L("Shows the button under Notia AI answers. Turn off to hide it.", "Affiche le bouton sous les réponses de Notia AI. Désactivez-le pour le masquer."),
                     sw(Store.exportToNotes) { c -> Store.exportToNotes = c; Store.saveState(); a.toast(if (c) L("Export to Notes is on.", "Exporter vers les notes est activé.") else L("Export to Notes is off.", "Exporter vers les notes est désactivé.")) }, null))
                 put(divider(), MATCH, 1, 0f, 52, 0, 0, 0)
+                put(row(R.drawable.ic_cloud, L("Web search for Notia AI", "Recherche web pour Notia AI"), L("Notia AI first judges your question and only looks on the internet when it needs fresh facts (news, prices, weather, current roles). The search words are sent to DuckDuckGo.", "Notia AI juge d’abord votre question et ne cherche sur Internet que s’il lui faut des faits récents (actualité, prix, météo, fonctions actuelles). Les mots recherchés sont envoyés à DuckDuckGo."),
+                    sw(Store.webSearch) { c -> Store.webSearch = c; Store.saveState() }, null))
+                put(divider(), MATCH, 1, 0f, 52, 0, 0, 0)
                 put(row(R.drawable.ic_lens, L("Handwriting boost (AI)", "Écriture manuscrite (IA)"), L("Doubtful pages and handwriting are re-read by an AI vision model. The picture is sent to Groq. Off by default.", "Les pages douteuses et l’écriture manuscrite sont relues par une IA. L’image est envoyée à Groq. Désactivé par défaut."),
                     sw(Store.ocrAi) { c -> Store.ocrAi = c; Store.saveState(); if (c && !Groq.hasKey(a)) AiUi.keySheet(a) {} }, null))
                 put(divider(), MATCH, 1, 0f, 52, 0, 0, 0)

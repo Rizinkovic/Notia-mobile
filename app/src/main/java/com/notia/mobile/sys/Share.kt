@@ -53,7 +53,11 @@ class ShareProvider : ContentProvider() {
         val f = resolve(uri)
         return MatrixCursor(arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)).apply { addRow(arrayOf<Any>(f.name, f.length())) }
     }
-    override fun getType(uri: Uri): String = "application/octet-stream"
+    /** The real type, from the extension: WhatsApp, Drive and Gmail ask the provider, and "octet-stream" shows a grey generic file that Drive cannot open. */
+    override fun getType(uri: Uri): String = Exporter.mimeOf(uri.lastPathSegment ?: "")
+    override fun getStreamTypes(uri: Uri, mimeTypeFilter: String): Array<String>? = arrayOf(Exporter.mimeOf(uri.lastPathSegment ?: "")).filter { t ->
+        mimeTypeFilter == "*/*" || mimeTypeFilter == t || (mimeTypeFilter.endsWith("/*") && t.startsWith(mimeTypeFilter.dropLast(1)))
+    }.toTypedArray().takeIf { it.isNotEmpty() }
     override fun insert(uri: Uri, values: ContentValues?): Uri? = null
     override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?) = 0
     override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?) = 0
@@ -63,6 +67,18 @@ object Exporter {
     const val AUTH = "com.notia.mobile.share"
     const val MIME_PDF = "application/pdf"
     const val MIME_DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+
+    fun mimeOf(name: String): String = when (name.substringAfterLast('.', "").lowercase()) {
+        "pdf" -> MIME_PDF
+        "docx" -> MIME_DOCX
+        "zip" -> MIME_ZIP
+        "tex" -> MIME_TEX
+        "png" -> "image/png"
+        "jpg", "jpeg" -> "image/jpeg"
+        "txt" -> "text/plain"
+        "html", "htm" -> "text/html"
+        else -> "application/octet-stream"
+    }
 
     private fun safeName(t: String, ext: String): String {
         val b = t.replace(Regex("[^\\p{L}\\p{N} _.-]"), "").trim().take(40).ifEmpty { "Note" }
@@ -134,9 +150,10 @@ object Exporter {
 
     fun shareFile(a: Activity, f: File, mime: String) {
         val uri = Uri.parse("content://$AUTH/" + Uri.encode(f.name))
-        val i = Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, uri).putExtra(Intent.EXTRA_SUBJECT, f.nameWithoutExtension)
+        val type = if (mime == "application/octet-stream" || mime.isBlank()) mimeOf(f.name) else mime
+        val i = Intent(Intent.ACTION_SEND).setType(type).putExtra(Intent.EXTRA_STREAM, uri).putExtra(Intent.EXTRA_SUBJECT, f.nameWithoutExtension)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        i.clipData = ClipData.newRawUri(f.name, uri)
+        i.clipData = ClipData(f.name, arrayOf(type), ClipData.Item(uri))
         a.startActivity(Intent.createChooser(i, f.name))
     }
 

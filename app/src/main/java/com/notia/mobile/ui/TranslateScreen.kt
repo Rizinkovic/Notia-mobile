@@ -5,6 +5,13 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Typeface
+import android.content.Intent
+import android.speech.tts.TextToSpeech
+import android.widget.ImageView
+import android.widget.Switch
+import com.notia.mobile.sys.Pronounce
+import com.notia.mobile.sys.Speaker
 import android.graphics.RectF
 import android.os.Handler
 import android.text.Editable
@@ -82,7 +89,18 @@ class TranslateScreen(private val a: MainActivity, initial: String? = null, priv
     private val engineText = a.text("", 11.5f, Th.accent, true)
     private val resultText = a.text("", 16.5f, Th.ink).apply { setTextIsSelectable(true); setLineSpacing(0f, 1.2f); minHeight = bodyMin; gravity = Gravity.TOP or Gravity.START }
     private val ctxLine = a.text("", 12.5f, Th.sub).apply { setLineSpacing(0f, 1.15f); visibility = View.GONE }
-    private val resultBody = a.vbox { put(resultText, MATCH, WRAP); put(ctxLine, MATCH, WRAP, 0f, 0, 10, 0, 0) }
+    // pronunciation: the romanisation of the translation and a button that reads it aloud
+    private var speaker: Speaker? = null
+    private var resultLang = ""
+    private var slow = false
+    private var speaking = false
+    private val pronLabel = a.text(L("PRONUNCIATION", "PRONONCIATION"), 10.5f, Th.sub, true).apply { letterSpacing = 0.08f; visibility = View.GONE }
+    private val pronText = a.text("", 16f, Th.accent).apply { setTextIsSelectable(true); setLineSpacing(0f, 1.25f); typeface = Typeface.create(Typeface.DEFAULT, Typeface.ITALIC); visibility = View.GONE }
+    private val playIcon: ImageView = a.icon(R.drawable.ic_volume, Th.accentInk, 18)
+    private val playText = a.text(L("Listen", "Écouter"), 14f, Th.accentInk, true)
+    private val slowBox = a.hbox()
+    private val pronBox = a.vbox { visibility = View.GONE }
+    private val resultBody = a.vbox { put(resultText, MATCH, WRAP); put(pronBox, MATCH, WRAP, 0f, 0, 14, 0, 0); put(ctxLine, MATCH, WRAP, 0f, 0, 10, 0, 0) }
     private var resultCard: LinearLayout? = null
     private var result = ""
     private val textStatus = a.text("", 12.5f, Th.sub).apply { setLineSpacing(0f, 1.15f) }
@@ -93,6 +111,11 @@ class TranslateScreen(private val a: MainActivity, initial: String? = null, priv
     private val ctxRows = ArrayList<LinearLayout>()
     private val ctxHint = a.field(L("Optional: add context, e.g. “stock exchange course”", "Facultatif : ajoutez un contexte, ex. « cours de bourse »"), true, 1).apply { textSize = 14f }
     private val smartBox = a.hbox()
+    private var ctxOn = Store.trCtxOn
+    private val ctxBodies = ArrayList<View>()
+    private val ctxSwitches = ArrayList<Switch>()
+    private val ctxStates = ArrayList<TextView>()
+    private val ctxOffNotes = ArrayList<TextView>()
 
     // document mode
     private var staged: Triple<File, String, String>? = null
@@ -185,7 +208,50 @@ class TranslateScreen(private val a: MainActivity, initial: String? = null, priv
         setOnClickListener { onClick() }
     }
 
+    private fun buildPron() {
+        pronBox.background = a.rounded(Th.field, 14f)
+        pronBox.setPadding(a.dp(14), a.dp(12), a.dp(14), a.dp(12))
+        pronBox.put(pronLabel, MATCH, WRAP, 0f, 0, 0, 0, 4)
+        pronBox.put(pronText, MATCH, WRAP, 0f, 0, 0, 0, 10)
+        val playBtn = a.hbox {
+            gravity = Gravity.CENTER_VERTICAL; background = a.pressable(Th.accent, 20f); setPadding(a.dp(16), 0, a.dp(18), 0); minimumHeight = a.dp(40); isClickable = true
+            put(playIcon, a.dp(18), a.dp(18), 0f, 0, 0, 8, 0); put(playText, WRAP, WRAP)
+            setOnClickListener { playVoice() }
+        }
+        pronBox.put(a.hbox { gravity = Gravity.CENTER_VERTICAL; put(playBtn, WRAP, WRAP); put(View(a), 0, 1, 1f); put(slowBox, WRAP, WRAP) }, MATCH, WRAP)
+        fillSlow()
+    }
+
+    private fun fillSlow() { slowBox.removeAllViews(); slowBox.put(a.chip(L("Slow", "Lent"), slow, 0, { slow = !slow; fillSlow() }), WRAP, WRAP) }
+
+    private fun setSpeaking(on: Boolean) {
+        speaking = on
+        playIcon.setImageResource(if (on) R.drawable.ic_stop else R.drawable.ic_volume)
+        playText.text = if (on) L("Stop", "Arrêter") else L("Listen", "Écouter")
+    }
+
+    /** Reads the translation aloud with the phone's own voice, in the language it was translated into. */
+    private fun playVoice() {
+        if (result.isBlank()) return
+        if (speaking) { speaker?.stop(); setSpeaking(false); return }
+        val sp = speaker ?: Speaker(a).also { speaker = it }
+        val lang = resultLang
+        setSpeaking(true)
+        sp.speak(result, lang, slow) { code ->
+            a.post(Runnable {
+                if (destroyed) return@Runnable
+                setSpeaking(false)
+                if (code == Speaker.NO_VOICE) a.confirm(L("Voice not installed", "Voix non installée"),
+                    L("This phone has no ${Tr.name(lang)} voice yet. You can install it in the text-to-speech settings.", "Ce téléphone n’a pas encore de voix ${Tr.name(lang)}. Vous pouvez l’installer dans les réglages de la synthèse vocale."),
+                    L("Open settings", "Ouvrir les réglages"), false) {
+                    try { a.startActivity(Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA)) } catch (e: Throwable) { try { a.startActivity(Intent("com.android.settings.TTS_SETTINGS")) } catch (e2: Throwable) {} }
+                } else if (code == Speaker.ERROR) a.toast(L("The voice could not start. Check the text-to-speech settings of your phone.", "La voix n’a pas pu démarrer. Vérifiez les réglages de synthèse vocale du téléphone."))
+            })
+        }
+    }
+
     private fun buildText() {
+        buildPron()
         input.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(x: CharSequence?, s1: Int, c: Int, a1: Int) {}
             override fun onTextChanged(x: CharSequence?, s1: Int, b: Int, c: Int) { srcCount.text = if (x.isNullOrEmpty()) "" else L("${x.length} characters", "${x.length} caractères") }
@@ -222,9 +288,17 @@ class TranslateScreen(private val a: MainActivity, initial: String? = null, priv
     }
 
     /** What the panel shows: the translation, or a quiet placeholder. The buttons of the panel dim while there is nothing to act on. */
-    private fun showResult(t: String, badge: String = "", note: String = "") {
-        result = t
+    private fun showResult(t: String, badge: String = "", note: String = "", lang: String = dst) {
+        speaker?.stop(); setSpeaking(false)
+        result = t; resultLang = lang
         val has = t.isNotBlank()
+        pronBox.visibility = if (has) View.VISIBLE else View.GONE
+        pronLabel.visibility = View.GONE; pronText.visibility = View.GONE
+        // how it sounds in Latin letters (pinyin, romaji...), worked out off the main thread the first time ICU loads its data
+        if (has && Pronounce.hasRoman(lang)) Thread {
+            val r = Pronounce.roman(t, lang)
+            if (r != null) a.post(Runnable { if (!destroyed && result == t) { pronText.text = r; pronText.visibility = View.VISIBLE; pronLabel.visibility = View.VISIBLE } })
+        }.start()
         resultText.text = if (has) t else L("Your translation appears here.", "Votre traduction apparaît ici.")
         resultText.setTextColor(if (has) Th.ink else Th.sub)
         engineText.text = badge
@@ -257,17 +331,42 @@ class TranslateScreen(private val a: MainActivity, initial: String? = null, priv
         }
     }
 
+    /** The on/off switch of the context: when off the text is translated as it is, with no subject, no rewriting and no AI. */
+    private fun setCtxOn(on: Boolean) {
+        ctxOn = on; Store.trCtxOn = on; Store.saveState()
+        for (b in ctxBodies) b.visibility = if (on) View.VISIBLE else View.GONE
+        for (sw in ctxSwitches) if (sw.isChecked != on) sw.isChecked = on
+        for (t in ctxStates) t.text = if (on) L("On", "Activé") else L("Off", "Désactivé")
+        for (t in ctxOffNotes) t.visibility = if (on) View.GONE else View.VISIBLE
+    }
+
     private fun contextBox(withHint: Boolean): View = a.vbox {
+        val state = a.text(if (ctxOn) L("On", "Activé") else L("Off", "Désactivé"), 12.5f, Th.sub, true); ctxStates.add(state)
+        val sw = Switch(a).apply {
+            isChecked = ctxOn
+            val st = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
+            thumbTintList = android.content.res.ColorStateList(st, intArrayOf(0xFFFFFFFF.toInt(), 0xFFB8B4CC.toInt()))
+            trackTintList = android.content.res.ColorStateList(st, intArrayOf(Th.accent, Th.line))
+            setOnCheckedChangeListener { _, c -> if (busy) { isChecked = ctxOn } else setCtxOn(c) }
+        }
+        ctxSwitches.add(sw)
         put(a.hbox {
+            gravity = Gravity.CENTER_VERTICAL
             put(a.text(L("CONTEXT", "CONTEXTE"), 11f, Th.accent, true).apply { letterSpacing = 0.08f }, 0, WRAP, 1f)
             if (withHint) put(smartBox, WRAP, WRAP)
+            put(state, WRAP, WRAP, 0f, 8, 0, 8, 0)
+            put(sw, WRAP, WRAP)
         }, MATCH, WRAP, 0f, 2, 0, 2, 6)
+        val body = a.vbox { visibility = if (ctxOn) View.VISIBLE else View.GONE }
+        ctxBodies.add(body)
         val row = a.hbox(); ctxRows.add(row); fillCtx(row)
-        put(a.chipScroller(row, 0), MATCH, WRAP, 0f, 0, 0, 0, 8)
+        body.put(a.chipScroller(row, 0), MATCH, WRAP, 0f, 0, 0, 0, 8)
         if (withHint) {
-            put(ctxHint, MATCH, WRAP, 0f, 0, 0, 0, 6)
-            put(a.text(L("The subject changes the meaning of words: “bourse” is the stock exchange in a law course and a scholarship in education.", "Le sujet change le sens des mots : « bourse » est la Bourse dans un cours de droit et une aide financière en éducation."), 12f, Th.sub).apply { setLineSpacing(0f, 1.15f) }, MATCH, WRAP, 0f, 2, 0, 2, 0)
-        } else put(a.text(L("Auto reads the subject from the document. Pick one to be sure.", "Auto lit le sujet dans le document. Choisissez-en un pour être sûr."), 12f, Th.sub), MATCH, WRAP, 0f, 2, 0, 2, 0)
+            body.put(ctxHint, MATCH, WRAP, 0f, 0, 0, 0, 6)
+            body.put(a.text(L("The subject changes the meaning of words: “bourse” is the stock exchange in a law course and a scholarship in education.", "Le sujet change le sens des mots : « bourse » est la Bourse dans un cours de droit et une aide financière en éducation."), 12f, Th.sub).apply { setLineSpacing(0f, 1.15f) }, MATCH, WRAP, 0f, 2, 0, 2, 0)
+        } else body.put(a.text(L("Auto reads the subject from the document. Pick one to be sure.", "Auto lit le sujet dans le document. Choisissez-en un pour être sûr."), 12f, Th.sub), MATCH, WRAP, 0f, 2, 0, 2, 0)
+        put(body, MATCH, WRAP)
+        if (!withHint) put(a.text(L("Turn the switch off to translate literally, with no subject.", "Désactivez l’interrupteur pour traduire littéralement, sans sujet."), 11.5f, Th.sub).apply { visibility = if (ctxOn) View.GONE else View.VISIBLE; ctxOffNotes.add(this) }, MATCH, WRAP, 0f, 2, 0, 2, 0)
     }
 
     /** If the text is clearly in another language than the one chosen, translate from the language it is in. */
@@ -287,9 +386,10 @@ class TranslateScreen(private val a: MainActivity, initial: String? = null, priv
         val dirNote = autoDirection(t)
         hideKeyboard()
         val s = src; val d = dst
-        val hint = ctxHint.text.toString().trim()
-        val fields = TrContext.fields(ctxId, t, s, hint)
-        val smart = Store.trSmart && SmartTr.available(a) && t.length <= SmartTr.MAX_CHARS
+        val on = ctxOn
+        val hint = if (on) ctxHint.text.toString().trim() else ""
+        val fields = if (on) TrContext.fields(ctxId, t, s, hint) else emptyList()
+        val smart = on && Store.trSmart && SmartTr.available(a) && t.length <= SmartTr.MAX_CHARS
         val fr = Store.lang == "fr"
         busy = true; cancelled = false; textBar.setBusy(true); showResult("")
         textStatus.text = (if (dirNote.isNotEmpty()) dirNote + "\n" else "") + (if (smart) L("Translating in context…", "Traduction en contexte…") else L("Preparing the ${Tr.name(s)} → ${Tr.name(d)} models…", "Préparation des modèles ${Tr.name(s)} → ${Tr.name(d)}…"))
@@ -320,7 +420,7 @@ class TranslateScreen(private val a: MainActivity, initial: String? = null, priv
             a.post(Runnable {
                 busy = false; if (destroyed) return@Runnable
                 textBar.setBusy(false)
-                if (out != null) { textStatus.text = ""; showResult(out!!, badge, note) } else { textStatus.text = err ?: ""; showResult("") }
+                if (out != null) { textStatus.text = ""; showResult(out!!, badge, note, d) } else { textStatus.text = err ?: ""; showResult("") }
             })
         }.start()
     }
@@ -411,7 +511,7 @@ class TranslateScreen(private val a: MainActivity, initial: String? = null, priv
 
     private fun sizeText(n: Long) = if (n >= 1024 * 1024) String.format("%.1f MB", n / 1048576.0) else (n / 1024).toString() + " KB"
 
-    private fun ckpt(s: Triple<File, String, String>): File = File(dir(), "ck_" + (s.third + s.first.length() + src + dst + ctxId + ctxHint.text).hashCode().toString(16) + ".part")
+    private fun ckpt(s: Triple<File, String, String>): File = File(dir(), "ck_" + (s.third + s.first.length() + src + dst + (if (ctxOn) ctxId + ctxHint.text else "off")).hashCode().toString(16) + ".part")
     private fun esc(t: String) = t.replace("\\", "\\\\").replace("\n", "\\n").replace("\t", "\\t")
     private fun unesc(t: String): String { val sb = StringBuilder(); var i = 0; while (i < t.length) { val c = t[i]; if (c == '\\' && i + 1 < t.length) { i++; sb.append(when (t[i]) { 'n' -> '\n'; 't' -> '\t'; else -> t[i] }) } else sb.append(c); i++ }; return sb.toString() }
 
@@ -423,7 +523,7 @@ class TranslateScreen(private val a: MainActivity, initial: String? = null, priv
         val title = L("Translating", "Traduction en cours")
         KeepAlive.start(a, title, s.third, -1)
         phase.text = L("Reading the document…", "Lecture du document…"); detail.text = ""; line.fraction = 0f; line.visibility = View.GONE; indet.setBusy(true)
-        val from = src; val to = dst; val ctx = ctxId; val ctxHintText = ctxHint.text.toString().trim()
+        val from = src; val to = dst; val ctx = ctxId; val ctxActive = ctxOn; val ctxHintText = if (ctxOn) ctxHint.text.toString().trim() else ""
         Thread {
             var html: String? = null; var partHtmls: List<String> = emptyList(); var noteTitle = ""; var err: String? = null; var words = 0; var skipped = 0
             val eng = Tr.Engine(from, to)
@@ -432,7 +532,7 @@ class TranslateScreen(private val a: MainActivity, initial: String? = null, priv
                 if (blocks.none { it.translatable }) throw IllegalStateException("empty")
                 // the subject of the whole document decides what its ambiguous words mean
                 val sample = StringBuilder(); for (b in blocks) { if (b.translatable) { sample.append(b.text).append('\n'); if (sample.length > 8000) break } }
-                val fields = TrContext.fields(ctx, sample.toString(), from, ctxHintText)
+                val fields = if (ctxActive) TrContext.fields(ctx, sample.toString(), from, ctxHintText) else emptyList()
                 fun prep(t: String) = TrContext.rewrite(t, from, fields).text
                 a.post(Runnable { if (!destroyed) { phase.text = L("Preparing the language models…", "Préparation des modèles de langue…"); detail.text = "" } })
                 eng.prepare({ cancelled || destroyed }) { sec -> if (sec >= 2) a.post(Runnable { if (!destroyed) detail.text = L("Downloading the models (about 30 MB each, once)… ${sec}s", "Téléchargement des modèles (environ 30 Mo chacun, une fois)… ${sec}s") }) }
@@ -625,7 +725,7 @@ class TranslateScreen(private val a: MainActivity, initial: String? = null, priv
 
     override fun view(): View = root
     override fun onDestroy() {
-        destroyed = true; cancelled = true; textBar.setBusy(false); indet.setBusy(false); ui.removeCallbacksAndMessages(null)
+        destroyed = true; cancelled = true; try { speaker?.shutdown() } catch (e: Throwable) {}; textBar.setBusy(false); indet.setBusy(false); ui.removeCallbacksAndMessages(null)
         a.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         try { staged?.first?.delete() } catch (e: Throwable) {}
     }

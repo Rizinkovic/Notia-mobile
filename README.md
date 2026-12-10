@@ -104,6 +104,13 @@ The translator adds native libraries for every processor type, which pushed the 
 
 ## Changelog
 
+### 1.4.0
+- **Voice for translations**: under every translation, a pronunciation panel with the romanization (pinyin for Chinese, romaji for kana, Hangul, Cyrillic, Greek, Devanagari: offline, from the ICU library of Android) and a Listen button with a Slow switch. The voice is the phone's own text-to-speech; if a language voice is missing, Notia offers to open the install screen. Japanese with kanji shows no romanization (offline readings would be wrong) but is still read aloud.
+- **Translator context switch**: one switch turns the whole context (subject chips, hint, rewriting and smart AI) on or off; off means a plain literal translation.
+- **Notia AI web search**: Notia AI decides first. Greetings, maths, code and translation never search; "today", prices, news, current roles search straight away; unclear factual questions get a tiny AI judgement. Results are given to the AI as numbered sources and listed under the answer. Settings > Web search for Notia AI turns it off. Search words go to DuckDuckGo (Wikipedia as a back-up).
+- **PDF sharing fixed**: the share provider returned "application/octet-stream" for every file, so WhatsApp showed a grey generic file and Google Drive could not open it. It now returns the real type (PDF, DOCX, ZIP, TEX, images), also in the share intent.
+
+
 ### 1.3.0
 - **Translator**: source and result are two panels of the same shape; a context chip row (Auto, Law, Finance, Medicine, Education, Tech...) and an optional hint make translation contextual ("droit de la bourse" is now *stock exchange law*, not *scholarship law*). With a Groq key the "smart AI" path translates in context; without it, ambiguous words are rewritten before the on-device ML Kit translation. Fixed a crash when switching Text and Document modes, the single-line input, and line merging of typed lists.
 - **LaTeX export** (Notes > Share): Overleaf-ready `.zip` (main.tex + images), plain `.tex`, or Copy LaTeX. pdfLaTeX for Latin scripts, XeLaTeX automatically for Greek/Cyrillic/Arabic/CJK. A phone has no TeX engine, so the PDF is made by Overleaf (or any TeX).
