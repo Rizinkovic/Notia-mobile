@@ -175,9 +175,32 @@ class NotesScreen(private val a: MainActivity) : Screen() {
         chips.removeAllViews()
         chips.put(a.chip(L("All", "Toutes"), cat == null, 0, { cat = null; refresh() }), WRAP, WRAP, 0f, 0, 0, 8, 0)
         for (c in Store.cats) chips.put(a.chip(c.name, cat == c.id, android.graphics.Color.parseColor(c.color), { cat = c.id; refresh() }, {
-            a.confirm(L("Delete category “${c.name}”?", "Supprimer la catégorie « ${c.name} » ?"), L("Notes stay, they just lose this category.", "Les notes sont conservées, sans catégorie."), L("Delete", "Supprimer")) { if (cat == c.id) cat = null; Store.removeCat(c.id); refresh() }
+            editCat(c)
         }), WRAP, WRAP, 0f, 0, 0, 8, 0)
         chips.put(a.chip("+", false, 0, { addCat() }), WRAP, WRAP)
+    }
+
+    private fun editCat(c: com.notia.mobile.core.Cat) {
+        val s = Sheet(a, L("Edit category", "Modifier la catégorie"))
+        val f = a.field(L("Category name", "Nom de la catégorie")).apply {
+            setText(c.name); setSelection(text.length)
+            filters = arrayOf(android.text.InputFilter.LengthFilter(24))
+        }
+        s.body.put(f, MATCH, WRAP, 0f, 0, 0, 0, 12)
+        s.body.put(a.pill(L("Save name", "Enregistrer le nom")) {
+            val name = f.text.toString().trim()
+            if (Store.renameCat(c.id, name)) { s.dismiss(); refresh() }
+            else a.toast(L("Enter a unique category name.", "Saisissez un nom de catégorie unique."))
+        }, MATCH, WRAP, 0f, 0, 0, 0, 8)
+        s.body.put(a.pill(L("Delete category", "Supprimer la catégorie"), false, true) {
+            a.confirm(L("Delete category “${c.name}”?", "Supprimer la catégorie « ${c.name} » ?"),
+                L("Your notes will stay; they will simply become uncategorised.", "Vos notes seront conservées, sans catégorie."),
+                L("Delete", "Supprimer")) {
+                if (cat == c.id) cat = null
+                Store.removeCat(c.id); s.dismiss(); refresh()
+            }
+        })
+        s.show()
     }
 
     private fun addCat() {
