@@ -4,6 +4,8 @@ on:
   push:
     branches: [main, mobile-app]
     tags: ["v*"]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -78,6 +80,7 @@ jobs:
           if-no-files-found: error
 
       - name: Publish GitHub release
+        if: github.event_name != 'pull_request'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: android-build-${{ github.run_number }}
