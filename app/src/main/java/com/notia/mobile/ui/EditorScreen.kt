@@ -473,9 +473,7 @@ class EditorScreen(private val a: MainActivity, private val id: String) : Screen
             val s = Sheet(a, L("Share note", "Partager la note"))
             s.row(R.drawable.ic_doc, L("PDF", "PDF")) { export(true) }
             s.row(R.drawable.ic_doc, L("Word (DOCX)", "Word (DOCX)")) { export(false) }
-            s.row(R.drawable.ic_doc, L("LaTeX for Overleaf (.zip)", "LaTeX pour Overleaf (.zip)")) { exportLatex(0) }
-            s.row(R.drawable.ic_doc, L("LaTeX source (.tex)", "Source LaTeX (.tex)")) { exportLatex(1) }
-            s.row(R.drawable.ic_copy, L("Copy LaTeX", "Copier le LaTeX")) { exportLatex(2) }
+            s.row(R.drawable.ic_doc, L("Formatted PDF (LaTeX-style)", "PDF mis en forme (style LaTeX)")) { export(true) }
             s.row(R.drawable.ic_chat, L("Text (email, WhatsApp, Telegram…)", "Texte (e-mail, WhatsApp, Telegram…)")) { Exporter.shareText(a, n) }
             s.row(R.drawable.ic_wifi, L("Send over Wi-Fi", "Envoyer par Wi-Fi")) { a.push(TransferScreen(a, n.id)) }
             s.show()
