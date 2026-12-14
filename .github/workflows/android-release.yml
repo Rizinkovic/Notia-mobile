@@ -2,7 +2,7 @@ name: Build Notia APK (release)
 
 on:
   push:
-    branches: [main, mobile-app]
+    branches: [main, mobile-app, release/1.4.1-feature-work]
     tags: ["v*"]
   pull_request:
     branches: [main]
@@ -80,7 +80,7 @@ jobs:
           if-no-files-found: error
 
       - name: Publish GitHub release
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))
         uses: softprops/action-gh-release@v2
         with:
           tag_name: android-build-${{ github.run_number }}
