@@ -265,6 +265,15 @@ object Store {
         val c = Cat(newId(), name, CAT_COLORS[cats.size % CAT_COLORS.size]); cats.add(c); saveState(); return c
     }
 
+    fun renameCat(id: String, name: String): Boolean {
+        val clean = name.trim().take(24)
+        if (clean.isEmpty() || cats.any { it.id != id && it.name.equals(clean, true) }) return false
+        val category = cats.firstOrNull { it.id == id } ?: return false
+        category.name = clean
+        saveState()
+        return true
+    }
+
     fun removeCat(id: String) {
         cats.removeAll { it.id == id }
         notes.filter { it.cat == id }.forEach { it.cat = null; saveNote(it) }
