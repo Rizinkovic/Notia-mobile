@@ -446,7 +446,11 @@ Style:
         val body = AiParse.source(raw).body.trim()
         if (body.isEmpty()) return
         b.actionsRow.removeAllViews()
-        b.actionsRow.put(action(L("Copy", "Copier")) { (a.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Notia", AiParse.plain(body))); a.toast(L("Copied.", "Copié.")) })
+        b.actionsRow.put(a.iconBtn(R.drawable.ic_copy, L("Copy", "Copier"), Th.accent) {
+            (a.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
+                .setPrimaryClip(ClipData.newPlainText("Notia", AiParse.plain(body)))
+            a.toast(L("Copied.", "Copié."))
+        }, a.dp(36), a.dp(36))
         if (Store.exportToNotes) {
             b.actionsRow.put(a.text(L("Export to Notes", "Exporter vers les notes"), 13f, Th.accentInk, true).apply {
             background = a.rounded(Th.accent, 16f); setPadding(a.dp(14), a.dp(7), a.dp(14), a.dp(7)); isClickable = true
