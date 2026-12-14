@@ -83,7 +83,10 @@ class EditorScreen(private val a: MainActivity, private val id: String) : Screen
     private fun onText(html: String, count: Int) {
         val n = note ?: return
         if (n.html != html) { n.html = html; Store.touch(n) }
-        chars = count; updateMeta()
+        // Count the note's actual plain text, not the WebView's HTML/DOM character count.
+        // This avoids counting markup, hidden editor nodes and formatting metadata.
+        chars = n.text.length
+        updateMeta()
     }
 
     private fun updateMeta() {
