@@ -112,7 +112,30 @@ Answer {"search":false} or {"search":true,"query":"3 to 8 words, in the language
         return out
     }
 
-    private fun duck(q: String, max: Int): List<Hit> = parseDuck(get("https://html.duckduckgo.com/html/?q=" + URLEncoder.encode(q, "UTF-8")), max)
+    private fun encoded(q: String) = URLEncoder.encode(q, "UTF-8")
+
+    private fun duck(q: String, max: Int): List<Hit> =
+        parseDuck(get("https://html.duckduckgo.com/html/?q=" + encoded(q)), max)
+
+    /** Bing is an independent fallback when DuckDuckGo is blocked by a network or region filter. */
+    internal fun parseBing(html: String, max: Int): List<Hit> {
+        val out = ArrayList<Hit>()
+        val blocks = Regex("<li[^>]*class=[\"'][^\\"']*b_algo[^\\"']*[\"'][^>]*>([\\s\\S]*?)(?=<li[^>]*class=[\"'][^\\\"']*b_algo|$)", RegexOption.IGNORE_CASE)
+        val link = Regex("<h2[^>]*>\\s*<a[^>]*href=[\"'](https?://[^\"']+)[\"'][^>]*>([\\s\\S]*?)</a>", RegexOption.IGNORE_CASE)
+        val desc = Regex("<p[^>]*>([\\s\\S]*?)</p>", RegexOption.IGNORE_CASE)
+        for (block in blocks.findAll(html)) {
+            val m = link.find(block.groupValues[1]) ?: continue
+            val url = m.groupValues[1]
+            val title = strip(m.groupValues[2])
+            val snippet = desc.find(block.groupValues[1])?.groupValues?.get(1)?.let { strip(it) }.orEmpty()
+            if (title.isNotBlank() && url.startsWith("http")) out.add(Hit(title, url, snippet))
+            if (out.size >= max) break
+        }
+        return out
+    }
+
+    private fun bing(q: String, max: Int): List<Hit> =
+        parseBing(get("https://www.bing.com/search?q=" + encoded(q)), max)
 
     private fun wiki(q: String, lang: String, max: Int): List<Hit> {
         val host = if (lang in setOf("fr", "en", "es", "de", "it", "pt", "nl")) lang else "en"
@@ -123,11 +146,18 @@ Answer {"search":false} or {"search":true,"query":"3 to 8 words, in the language
         return out.sortedBy { it.first }.map { it.second }.filter { it.url.startsWith("http") && it.snippet.isNotEmpty() }
     }
 
-    /** Up to [max] results. DuckDuckGo first; Wikipedia when it returns nothing (blocked, offline hiccup, odd page). Throws only if both fail. */
+    /** Search uses independent engines in order; a blocked engine does not prevent the next one from being tried. */
     fun search(q: String, lang: String, max: Int = 5): List<Hit> {
         var err: Throwable? = null
-        try { val r = duck(q, max); if (r.isNotEmpty()) return r } catch (e: Throwable) { err = e }
-        try { val r = wiki(q, lang, 3); if (r.isNotEmpty()) return r } catch (e: Throwable) { if (err == null) err = e }
+        val results = ArrayList<Hit>()
+        for (engine in listOf<(String, Int) -> List<Hit>>({ x, n -> duck(x, n) }, { x, n -> bing(x, n) })) {
+            try {
+                for (hit in engine(q, max)) if (results.none { it.url == hit.url }) results.add(hit)
+                if (results.size >= max) return results.take(max)
+            } catch (e: Throwable) { if (err == null) err = e }
+        }
+        if (results.isNotEmpty()) return results.take(max)
+        try { val r = wiki(q, lang, max); if (r.isNotEmpty()) return r } catch (e: Throwable) { if (err == null) err = e }
         if (err != null) throw err
         return emptyList()
     }
