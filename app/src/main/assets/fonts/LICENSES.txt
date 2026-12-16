@@ -1,0 +1,5 @@
+Fonts bundled with Notia (open licences, redistribution allowed):
+Tinos, Arimo, Cousine (Apache 2.0, metric-compatible with Times New Roman, Arial, Courier New); Carlito, Caladea (SIL OFL 1.1, compatible with Calibri, Cambria);
+Gelasio (SIL OFL, compatible with Georgia); EB Garamond, Sarabun, Open Sans, Lato, Merriweather, Lora, Comic Neue, Courier Prime (SIL OFL); Roboto (Apache 2.0).
+Settings icons: Material Icons by Google (Apache 2.0).
+"Times New Roman", "Arial", "Calibri", "Angsana New", "Lucida Sans" and "Comic Sans MS" are names of proprietary fonts; Notia only writes these names into Word files and draws the look-alikes above.

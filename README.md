@@ -1,8 +1,20 @@
-# Notia Mobile 1.2.3 (Android, native Kotlin)
+# Notia Mobile 1.5.0 (Android, native Kotlin)
 
 **Notes, library, AI study assistant, camera text reader, offline translator, dictation, tasks with alarms, password vault and Wi-Fi transfer: one private, offline-first app.**
 Native Kotlin on plain Android Views (no Compose). Package `com.notia.mobile`, Android 7.0+, English and French.
 Everything is stored on the phone. Developer: Song Richard, https://srichard.site. Community: https://t.me/songtechnologies
+
+---
+
+## What is new in 1.5.0
+
+* **Notes:** typing `- `, `* `, `• ` or `1. ` at the start of a line turns it into a bullet or numbered list. Fonts: Times New Roman, Arial, Calibri, Cambria, Georgia, Garamond, Angsana New, Lucida Sans, Courier New, Comic Sans MS, Roboto, Open Sans, Lato, Merriweather, Lora and Courier Prime (button **Aa** in the editor; on the phone and in PDFs the free look-alikes Tinos, Arimo, Carlito, Caladea, Gelasio, EB Garamond, Sarabun, Open Sans, Cousine, Comic Neue… are drawn, Word files keep the real names). The character count has one definition (whitespace collapsed, invisible characters ignored) and is recomputed when a note opens. Categories can be renamed (long press) without touching their notes.
+* **Maths:** the raw LaTeX / Overleaf export is gone. PDF export typesets `$…$`, `$$…$$`, `\(…\)` and `\[…\]` like a textbook.
+* **Notia AI:** copy is an icon; code blocks too. Answers show bullet points; the attach button is a pin (pictures, scans, documents, or a note); diagrams are drawn only once complete, can no longer crash a screen, and a safety net keeps the app open if one view fails. Sources appear as a row of website icons and open as a full list on tap.
+* **Web search:** DuckDuckGo, Bing, Mojeek, Google News, Bing News and Wikipedia run in parallel, results are merged, and the best pages are read. News questions use the news engines and the date.
+* **Study kit:** multiple-choice quizzes, course questions with answers and flashcards from a written note, scanned pages or a document (Settings, the editor share menu, or the Quiz button under an AI attachment).
+* **Your data:** Settings → Export / Import my data: notes and passwords in one AES-256-GCM file protected by a password you choose.
+* **Large files:** large-heap mode, size guards with clear messages, memory trimming. Settings icons now come from the Material Icons set (Apache 2.0) and none repeats.
 
 ---
 

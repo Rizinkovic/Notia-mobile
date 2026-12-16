@@ -175,9 +175,30 @@ class NotesScreen(private val a: MainActivity) : Screen() {
         chips.removeAllViews()
         chips.put(a.chip(L("All", "Toutes"), cat == null, 0, { cat = null; refresh() }), WRAP, WRAP, 0f, 0, 0, 8, 0)
         for (c in Store.cats) chips.put(a.chip(c.name, cat == c.id, android.graphics.Color.parseColor(c.color), { cat = c.id; refresh() }, {
-            a.confirm(L("Delete category “${c.name}”?", "Supprimer la catégorie « ${c.name} » ?"), L("Notes stay, they just lose this category.", "Les notes sont conservées, sans catégorie."), L("Delete", "Supprimer")) { if (cat == c.id) cat = null; Store.removeCat(c.id); refresh() }
+            catSheet(c)
         }), WRAP, WRAP, 0f, 0, 0, 8, 0)
         chips.put(a.chip("+", false, 0, { addCat() }), WRAP, WRAP)
+    }
+
+    /** Long press on a category: rename it (its notes stay in it) or delete it (its notes stay, without a category). */
+    private fun catSheet(c: com.notia.mobile.core.Cat) {
+        val s = Sheet(a, c.name)
+        s.row(R.drawable.ic_edit, L("Rename", "Renommer")) {
+            val r = Sheet(a, L("Rename category", "Renommer la catégorie"))
+            val f = a.field(L("Name", "Nom")); f.filters = arrayOf(android.text.InputFilter.LengthFilter(24)); f.setText(c.name); f.setSelection(c.name.length)
+            r.body.put(f, MATCH, WRAP, 0f, 0, 0, 0, 14)
+            r.body.put(a.pill(L("Save", "Enregistrer")) {
+                val n = f.text.toString().trim()
+                if (n.isEmpty()) a.toast(L("The name cannot be empty.", "Le nom ne peut pas être vide."))
+                else if (Store.cats.any { it.id != c.id && it.name.equals(n, true) }) a.toast(L("Another category already has this name.", "Une autre catégorie porte déjà ce nom."))
+                else { Store.renameCat(c.id, n); r.dismiss(); refresh() }
+            })
+            r.show(); f.requestFocus()
+        }
+        s.row(R.drawable.ic_delete, L("Delete", "Supprimer")) {
+            a.confirm(L("Delete category “${c.name}”?", "Supprimer la catégorie « ${c.name} » ?"), L("Notes stay, they just lose this category.", "Les notes sont conservées, sans catégorie."), L("Delete", "Supprimer")) { if (cat == c.id) cat = null; Store.removeCat(c.id); refresh() }
+        }
+        s.show()
     }
 
     private fun addCat() {
@@ -208,7 +229,7 @@ class SettingsScreen(private val a: MainActivity) : Screen() {
 
             put(cap(L("Appearance", "Apparence")), MATCH, WRAP, 0f, 4, 6, 0, 8)
             put(group {
-                put(row(R.drawable.ic_eye, L("Dark mode", "Mode sombre"), null, sw(Store.dark) { c -> Store.dark = c; Store.saveState(); Store.flush(); a.start(Tabs.settingsIndex()) }, null))
+                put(row(R.drawable.ic_s_dark_mode, L("Dark mode", "Mode sombre"), null, sw(Store.dark) { c -> Store.dark = c; Store.saveState(); Store.flush(); a.start(Tabs.settingsIndex()) }, null))
                 put(divider(), MATCH, 1, 0f, 52, 0, 0, 0)
                 put(a.vbox {
                     setPadding(a.dp(16), a.dp(12), a.dp(16), a.dp(14))
@@ -225,22 +246,31 @@ class SettingsScreen(private val a: MainActivity) : Screen() {
 
             put(cap("Notia AI"), MATCH, WRAP, 0f, 4, 0, 0, 8)
             put(group {
-                put(row(R.drawable.ic_ai, L("Notia AI (Groq)", "Notia AI (Groq)"), L("Your free Groq key, the model, and a connection test", "Votre clé Groq gratuite, le modèle et un test de connexion"), chevron()) { AiUi.settingsSheet(a) })
+                put(row(R.drawable.ic_s_smart_toy, L("Notia AI (Groq)", "Notia AI (Groq)"), L("Your free Groq key, the model, and a connection test", "Votre clé Groq gratuite, le modèle et un test de connexion"), chevron()) { AiUi.settingsSheet(a) })
                 put(divider(), MATCH, 1, 0f, 52, 0, 0, 0)
-                put(row(R.drawable.ic_ai, L("Notia AI button in books", "Bouton Notia AI dans les livres"), L("The “Notia AI” pill at the top of the reader. Turn off to remove it.", "La pastille « Notia AI » en haut du lecteur. Désactivez-la pour la retirer."),
+                put(row(R.drawable.ic_s_auto_awesome, L("Notia AI button in books", "Bouton Notia AI dans les livres"), L("The “Notia AI” pill at the top of the reader. Turn off to remove it.", "La pastille « Notia AI » en haut du lecteur. Désactivez-la pour la retirer."),
                     sw(Store.aiButton) { c -> Store.aiButton = c; Store.saveState(); a.toast(if (c) L("AI button shown in books.", "Bouton IA affiché dans les livres.") else L("AI button removed from books.", "Bouton IA retiré des livres.")) }, null))
                 put(divider(), MATCH, 1, 0f, 52, 0, 0, 0)
-                put(row(R.drawable.ic_doc, L("“Export to Notes” button", "Bouton « Exporter vers les notes »"), L("Shows the button under Notia AI answers. Turn off to hide it.", "Affiche le bouton sous les réponses de Notia AI. Désactivez-le pour le masquer."),
+                put(row(R.drawable.ic_s_note_add, L("“Export to Notes” button", "Bouton « Exporter vers les notes »"), L("Shows the button under Notia AI answers. Turn off to hide it.", "Affiche le bouton sous les réponses de Notia AI. Désactivez-le pour le masquer."),
                     sw(Store.exportToNotes) { c -> Store.exportToNotes = c; Store.saveState(); a.toast(if (c) L("Export to Notes is on.", "Exporter vers les notes est activé.") else L("Export to Notes is off.", "Exporter vers les notes est désactivé.")) }, null))
                 put(divider(), MATCH, 1, 0f, 52, 0, 0, 0)
-                put(row(R.drawable.ic_cloud, L("Web search for Notia AI", "Recherche web pour Notia AI"), L("Notia AI first judges your question and only looks on the internet when it needs fresh facts (news, prices, weather, current roles). The search words are sent to DuckDuckGo.", "Notia AI juge d’abord votre question et ne cherche sur Internet que s’il lui faut des faits récents (actualité, prix, météo, fonctions actuelles). Les mots recherchés sont envoyés à DuckDuckGo."),
+                put(row(R.drawable.ic_s_travel_explore, L("Web search for Notia AI", "Recherche web pour Notia AI"), L("Notia AI first judges your question and only looks on the internet when it needs fresh facts (news, prices, weather, current roles). It searches DuckDuckGo, Bing, Mojeek, Google News, Bing News and Wikipedia at once and reads the best pages. Only the search words and the addresses of the pages are sent, never your notes, chats or files.", "Notia AI juge d’abord votre question et ne cherche sur Internet que s’il lui faut des faits récents (actualité, prix, météo, fonctions actuelles). Elle interroge DuckDuckGo, Bing, Mojeek, Google News, Bing News et Wikipédia en même temps et lit les meilleures pages. Seuls les mots recherchés et les adresses des pages sont envoyés, jamais vos notes, discussions ou fichiers."),
                     sw(Store.webSearch) { c -> Store.webSearch = c; Store.saveState() }, null))
                 put(divider(), MATCH, 1, 0f, 52, 0, 0, 0)
-                put(row(R.drawable.ic_lens, L("Handwriting boost (AI)", "Écriture manuscrite (IA)"), L("Doubtful pages and handwriting are re-read by an AI vision model. The picture is sent to Groq. Off by default.", "Les pages douteuses et l’écriture manuscrite sont relues par une IA. L’image est envoyée à Groq. Désactivé par défaut."),
+                put(row(R.drawable.ic_s_draw, L("Handwriting boost (AI)", "Écriture manuscrite (IA)"), L("Doubtful pages and handwriting are re-read by an AI vision model. The picture is sent to Groq. Off by default.", "Les pages douteuses et l’écriture manuscrite sont relues par une IA. L’image est envoyée à Groq. Désactivé par défaut."),
                     sw(Store.ocrAi) { c -> Store.ocrAi = c; Store.saveState(); if (c && !Groq.hasKey(a)) AiUi.keySheet(a) {} }, null))
                 put(divider(), MATCH, 1, 0f, 52, 0, 0, 0)
-                put(row(R.drawable.ic_chat, L("Notia AI tab", "Onglet Notia AI"), L("Ask anything, send pictures, keep your chat history", "Posez n’importe quelle question, envoyez des images, gardez l’historique"),
+                put(row(R.drawable.ic_s_forum, L("Notia AI tab", "Onglet Notia AI"), L("Ask anything, send pictures, keep your chat history", "Posez n’importe quelle question, envoyez des images, gardez l’historique"),
                     sw(Store.aiTab) { c -> Store.aiTab = c; Store.saveState(); Store.flush(); a.start(Tabs.settingsIndex()) }, null))
+            }, MATCH, WRAP, 0f, 0, 0, 0, 18)
+
+            put(cap(L("Your data", "Vos données")), MATCH, WRAP, 0f, 4, 0, 0, 8)
+            put(group {
+                put(row(R.drawable.ic_s_ios_share, L("Export my data", "Exporter mes données"), L("Notes and passwords in one encrypted file, to keep or move to another phone", "Notes et mots de passe dans un fichier chiffré, à garder ou à transférer sur un autre téléphone"), chevron()) { BackupUi.export(a) })
+                put(divider(), MATCH, 1, 0f, 52, 0, 0, 0)
+                put(row(R.drawable.ic_s_file_download, L("Import my data", "Importer mes données"), L("Restore an encrypted Notia file after reinstalling or on a new phone", "Restaurer un fichier Notia chiffré après une réinstallation ou sur un nouveau téléphone"), chevron()) { BackupUi.import(a) })
+                put(divider(), MATCH, 1, 0f, 52, 0, 0, 0)
+                put(row(R.drawable.ic_s_quiz, L("Quiz & flashcards", "Quiz et fiches"), L("Make multiple-choice questions, course questions or flashcards from a note, a scan or a document", "Créez des QCM, des questions de cours ou des fiches à partir d’une note, d’un scan ou d’un document"), chevron()) { StudyUi.start(a) })
             }, MATCH, WRAP, 0f, 0, 0, 0, 18)
 
             put(cap(L("Voice and translation", "Voix et traduction")), MATCH, WRAP, 0f, 4, 0, 0, 8)
@@ -258,31 +288,31 @@ class SettingsScreen(private val a: MainActivity) : Screen() {
                     draw(); put(chipRow)
                 })
                 put(divider(), MATCH, 1, 0f, 52, 0, 0, 0)
-                put(row(R.drawable.ic_translate, L("Offline translation models", "Modèles de traduction hors ligne"), L("See, download or delete the language models used by the translator", "Voir, télécharger ou supprimer les modèles de langue du traducteur"), chevron()) { TranslateUi.modelsSheet(a) })
+                put(row(R.drawable.ic_s_download_for_offline, L("Offline translation models", "Modèles de traduction hors ligne"), L("See, download or delete the language models used by the translator", "Voir, télécharger ou supprimer les modèles de langue du traducteur"), chevron()) { TranslateUi.modelsSheet(a) })
                 if (com.notia.mobile.sys.Recovery.files(a).isNotEmpty()) {
                     put(divider(), MATCH, 1, 0f, 52, 0, 0, 0)
-                    put(row(R.drawable.ic_doc, L("Recovered notes", "Notes récupérées"), L("Very large notes that were set aside so the app could start", "Notes très volumineuses mises de côté pour que l’app puisse démarrer"), chevron()) { recoveredSheet() })
+                    put(row(R.drawable.ic_s_restore_page, L("Recovered notes", "Notes récupérées"), L("Very large notes that were set aside so the app could start", "Notes très volumineuses mises de côté pour que l’app puisse démarrer"), chevron()) { recoveredSheet() })
                 }
             }, MATCH, WRAP, 0f, 0, 0, 0, 18)
 
             put(cap(L("About", "À propos")), MATCH, WRAP, 0f, 4, 0, 0, 8)
             put(aboutCard(), MATCH, WRAP, 0f, 0, 0, 0, 10)
             put(group {
-                put(row(R.drawable.ic_doc, L("About Notia", "À propos de Notia"), L("What Notia does", "Ce que fait Notia"), chevron()) { aboutSheet() })
+                put(row(R.drawable.ic_s_info, L("About Notia", "À propos de Notia"), L("What Notia does", "Ce que fait Notia"), chevron()) { aboutSheet() })
                 put(divider(), MATCH, 1, 0f, 52, 0, 0, 0)
-                put(row(R.drawable.ic_lock, L("Privacy policy", "Politique de confidentialité"), L("Your data stays on this phone", "Vos données restent sur ce téléphone"), chevron()) { privacySheet() })
+                put(row(R.drawable.ic_s_privacy_tip, L("Privacy policy", "Politique de confidentialité"), L("Your data stays on this phone", "Vos données restent sur ce téléphone"), chevron()) { privacySheet() })
             }, MATCH, WRAP, 0f, 0, 0, 0, 18)
 
             // every way to reach the developer, in one place
             put(cap(L("Contact", "Contact")), MATCH, WRAP, 0f, 4, 0, 0, 8)
             put(group {
-                put(row(R.drawable.ic_heart, L("Support Developer", "Soutenir le développeur"), L("Help keep Notia free and improving", "Aidez Notia à rester gratuit et à s’améliorer"), chevron()) { openUrl("https://srichard.site/donate") })
+                put(row(R.drawable.ic_s_favorite, L("Support Developer", "Soutenir le développeur"), L("Help keep Notia free and improving", "Aidez Notia à rester gratuit et à s’améliorer"), chevron()) { openUrl("https://srichard.site/donate") })
                 put(divider(), MATCH, 1, 0f, 52, 0, 0, 0)
-                put(row(R.drawable.ic_pen, L("Developer", "Développeur"), "Song Richard  •  srichard.site", chevron()) { openUrl("https://srichard.site") })
+                put(row(R.drawable.ic_s_person, L("Developer", "Développeur"), "Song Richard  •  srichard.site", chevron()) { openUrl("https://srichard.site") })
                 put(divider(), MATCH, 1, 0f, 52, 0, 0, 0)
-                put(row(R.drawable.ic_link, L("Website", "Site web"), SITE, chevron()) { openUrl("https://$SITE") })
+                put(row(R.drawable.ic_s_public, L("Website", "Site web"), SITE, chevron()) { openUrl("https://$SITE") })
                 put(divider(), MATCH, 1, 0f, 52, 0, 0, 0)
-                put(row(R.drawable.ic_chat, L("Email", "E-mail"), EMAIL, chevron()) { mail() })
+                put(row(R.drawable.ic_s_mail, L("Email", "E-mail"), EMAIL, chevron()) { mail() })
                 put(divider(), MATCH, 1, 0f, 52, 0, 0, 0)
                 // the Telegram logo keeps its own blue, so its tint is removed
                 put(row(R.drawable.ic_telegram, L("Join Us on Telegram", "Rejoignez-nous sur Telegram"), "t.me/songtechnologies", chevron()) { openUrl("https://t.me/songtechnologies") }
@@ -337,10 +367,10 @@ class SettingsScreen(private val a: MainActivity) : Screen() {
             }, MATCH, WRAP, 0f, 0, 0, 0, 10)
         }
         notifBox.put(group {
-            put(row(R.drawable.ic_wifi, L("Come-back reminder", "Rappel de retour"), L("A gentle nudge after 3, 7, 14 and 30 days without opening Notia", "Un petit rappel après 3, 7, 14 et 30 jours sans ouvrir Notia"),
+            put(row(R.drawable.ic_s_notifications_active, L("Come-back reminder", "Rappel de retour"), L("A gentle nudge after 3, 7, 14 and 30 days without opening Notia", "Un petit rappel après 3, 7, 14 et 30 jours sans ouvrir Notia"),
                 sw(Store.remInactive) { c -> Store.remInactive = c; Store.saveState(); Reminders.scheduleIdle(a); if (c) Reminders.ask(a) { drawNotifs() } else drawNotifs() }, null))
             put(divider(), MATCH, 1, 0f, 52, 0, 0, 0)
-            put(row(R.drawable.ic_book, L("Finish your book", "Terminez votre livre"), L("Evening reminder (19:00) for the book you are reading", "Rappel le soir (19:00) pour le livre en cours"),
+            put(row(R.drawable.ic_s_bookmark_added, L("Finish your book", "Terminez votre livre"), L("Evening reminder (19:00) for the book you are reading", "Rappel le soir (19:00) pour le livre en cours"),
                 sw(Store.remBooks) { c -> Store.remBooks = c; Store.saveState(); Reminders.scheduleReading(a); if (c) Reminders.ask(a) { drawNotifs() } else drawNotifs() }, null))
         })
     }
@@ -403,6 +433,8 @@ class SettingsScreen(private val a: MainActivity) : Screen() {
             "Notia se connecte à un réseau lorsque vous lancez un transfert Wi-Fi ou une synchronisation avec le bureau (uniquement vers des appareils de votre réseau local), lorsque vous utilisez l’IA, et pour que les services Google Play téléchargent le modèle de reconnaissance de texte et les modèles de langue de traduction (environ 30 Mo chacun, une seule fois). Ensuite, traduction, lecture de texte et dictée (avec un pack vocal hors ligne) fonctionnent sans Internet. L’IA est facultative : uniquement si vous ajoutez votre propre clé Groq gratuite, votre question et les quelques passages du livre nécessaires (ou le texte lu dans une image que vous envoyez, ou l’image elle-même si elle n’a pas de texte) sont envoyés à Groq ; vos discussions, votre historique et vos images restent sur ce téléphone, et votre clé reste chiffrée ici. La dictée utilise le service vocal de votre téléphone, qui peut envoyer l’audio à son fournisseur si aucun pack hors ligne n’est installé. Consultez les politiques de confidentialité de Groq et de Google avant de les utiliser sur des documents privés. Les transferts utilisent une adresse secrète ou un code court et ne sont pas chiffrés : utilisez un Wi-Fi de confiance. Les liens touchés s’ouvrent dans votre navigateur. Le scan de QR code utilise le scanner de code des services Google Play."),
         L("Permissions", "Autorisations") to L("Camera: only inside Notia Lens, to read text live; nothing is recorded or sent. Microphone: only while you dictate or send a voice message. Notifications and alarms: to ring your task reminders, the reminders you enable and the progress of a long translation. Foreground service and wake lock: to keep a long translation running. Start at boot: to restore reminders after a restart. Internet: Wi-Fi transfer, model downloads and the AI (optional). Storage (Android 9 and older only): to save scans and PDFs in Documents/Notia.",
             "Appareil photo : uniquement dans Notia Lens, pour lire le texte en direct ; rien n’est enregistré ni envoyé. Micro : uniquement pendant la dictée ou l’envoi d’un message vocal. Notifications et alarmes : rappels de tâches, rappels activés et progression d’une longue traduction. Service au premier plan et verrou d’éveil : pour garder une longue traduction en marche. Démarrage : restaurer les rappels après un redémarrage. Internet : transfert Wi-Fi, téléchargement des modèles et IA (facultatif). Stockage (Android 9 et antérieur uniquement) : enregistrer scans et PDF dans Documents/Notia."),
+        L("Backups", "Sauvegardes") to L("Export my data writes your notes (and, if you choose, your saved passwords) into one file locked with AES-256-GCM and a password you choose. The file stays where you save it; Notia never uploads it. If you forget the password, the file cannot be opened.",
+            "Exporter mes données écrit vos notes (et, si vous le souhaitez, vos mots de passe enregistrés) dans un seul fichier verrouillé en AES-256-GCM avec un mot de passe de votre choix. Le fichier reste là où vous l’enregistrez ; Notia ne l’envoie jamais. En cas d’oubli du mot de passe, le fichier est impossible à ouvrir."),
         L("Sharing and export", "Partage et export") to L("When you share or export a note, the file goes to the app you choose. What that app does with it is covered by its own policy.",
             "Lorsque vous partagez ou exportez une note, le fichier est transmis à l’application que vous choisissez. Son traitement dépend de la politique de cette application."),
         L("Your control", "Votre contrôle") to L("You can delete any note, task, book or password inside the app, reset the vault, and turn every reminder off in Settings.",

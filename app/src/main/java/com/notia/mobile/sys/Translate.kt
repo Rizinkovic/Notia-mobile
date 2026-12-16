@@ -276,7 +276,11 @@ object DocExtract {
 
     /** Blocking (worker thread). [progress] gets (page, pages) for PDFs; [cancelled] is polled between pages. */
     fun read(ctx: Context, file: File, kind: String, progress: (Int, Int) -> Unit, cancelled: () -> Boolean): List<DocBlock> {
-        if (kind == "txt") return DocText.textBlocks(decodeText(file.readBytes()))
+        if (kind == "txt") {
+            // a huge text file is read as it is, but never more than the phone can hold (3 copies exist while decoding)
+            if (file.length() > 40L * 1024 * 1024) throw Tr.Fail("big", "This text file is too large (40 MB maximum). Split it into parts.")
+            return DocText.textBlocks(decodeText(file.readBytes()))
+        }
         if (kind == "epub") {
             try { val r = epub(file, progress, cancelled); if (r.any { it.translatable }) return r } catch (e: Tr.Fail) { throw e } catch (e: Throwable) {}
         }

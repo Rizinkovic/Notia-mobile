@@ -30,8 +30,6 @@ import com.notia.mobile.core.newId
 import com.notia.mobile.doc.DocxWriter
 import com.notia.mobile.doc.HtmlModel
 import com.notia.mobile.core.DocText
-import com.notia.mobile.doc.LatexProject
-import com.notia.mobile.doc.LatexWriter
 import com.notia.mobile.doc.ImageRun
 import com.notia.mobile.doc.Images
 import com.notia.mobile.doc.PdfAndroid
@@ -115,25 +113,6 @@ object Exporter {
 
     const val MIME_ZIP = "application/zip"
     const val MIME_TEX = "application/x-tex"
-
-    /**
-     * LaTeX: clean source as you would type it in Overleaf. Pictures are re-encoded to PNG/JPEG (the only formats LaTeX reads) and
-     * shrunk like in DOCX. The note's own language picks the babel/polyglossia language so hyphenation and quotes are right.
-     */
-    fun latexProject(n: Note): LatexProject {
-        val blocks = HtmlModel.mapImages(HtmlModel.parse(n.html, conv)) { im ->
-            val s = Images.forDocx(im.bytes)
-            if (s == null) im else ImageRun(s.bytes, s.ext, s.w, s.h, im.pct)
-        }
-        val plain = HtmlModel.dec(n.html.replace(Regex("<[^>]*>"), " ")).take(4000)
-        val lang = DocText.detect(n.title + ". " + plain) ?: com.notia.mobile.core.Store.lang
-        return LatexWriter.build(n.title, blocks, lang)
-    }
-
-    fun latexFile(ctx: Context, n: Note, zip: Boolean): File {
-        val p = latexProject(n)
-        return if (zip) write(ctx, safeName(n.title, "zip"), p.zip()) else write(ctx, safeName(n.title, "tex"), p.tex.toByteArray(Charsets.UTF_8))
-    }
 
     fun write(ctx: Context, name: String, bytes: ByteArray): File {
         val d = File(ctx.cacheDir, "share").apply { mkdirs() }

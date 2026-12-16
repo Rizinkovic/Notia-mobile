@@ -211,6 +211,8 @@ class PdfWriter(private val title: String, private val blocks: List<Block>, priv
     }
 
     private fun needsRaster(p: Para): Boolean {
+        for (r in p.runs) if (r is TextRun && r.fmt.font != null && !r.fmt.code && r.text.isNotBlank()) return true
+        for (r in p.runs) if (r is TextRun && com.notia.mobile.core.MathSplit.hasMath(r.text)) return true
         for (r in p.runs) if (r is TextRun) for (c in r.text) if (!ignorable(c) && !isGap(c) && c != '\n' && c != '\r' && !PdfFonts.canEncode(c)) return true
         return false
     }

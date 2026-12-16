@@ -12,6 +12,8 @@ data class Fmt(
     /** font size in half-points (22 = 11 pt); 0 = default */
     val size: Int = 0,
     val link: String? = null,
+    /** font family chosen in the editor (a name from NoteFonts), null = default */
+    val font: String? = null,
 )
 
 sealed class Inline
@@ -221,10 +223,14 @@ object HtmlModel {
             if (tag == "th") f = f.copy(b = true)
             if (tag == "h1") f = f.copy(b = true, size = 36) else if (tag == "h2") f = f.copy(b = true, size = 30) else if (tag == "h3") f = f.copy(b = true, size = 26)
             if (tag == "a") { val h = attr(a, "href"); if (h.isNotEmpty()) f = f.copy(link = h, color = "0563C1", u = true) }
-            if (tag == "font") { hex(attr(a, "color"))?.let { f = f.copy(color = it) } }
+            if (tag == "font") {
+                hex(attr(a, "color"))?.let { f = f.copy(color = it) }
+                com.notia.mobile.core.NoteFonts.docName(attr(a, "face"))?.let { f = f.copy(font = it) }
+            }
             val st = attr(a, "style")
             if (st.isNotEmpty()) {
                 hex(styleVal(st, "color"))?.let { f = f.copy(color = it) }
+                styleVal(st, "font-family").takeIf { it.isNotEmpty() }?.let { fam -> com.notia.mobile.core.NoteFonts.docName(com.notia.mobile.core.NoteFonts.cleanFamily(fam))?.let { f = f.copy(font = it) } }
                 hex(styleVal(st, "background-color").ifEmpty { styleVal(st, "background") })?.let { f = f.copy(bg = it) }
                 if (Regex("bold|[6-9]00").containsMatchIn(styleVal(st, "font-weight"))) f = f.copy(b = true)
                 if (styleVal(st, "font-style").contains("italic")) f = f.copy(i = true)

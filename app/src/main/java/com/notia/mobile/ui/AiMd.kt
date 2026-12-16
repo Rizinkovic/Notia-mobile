@@ -80,7 +80,7 @@ object AiMd {
             val st = sb.length
             when (b.kind) {
                 'h' -> { append(sb, b.text, p, AiParse.BOLD); sb.setSpan(RelativeSizeSpan(if (b.depth <= 2) 1.18f else 1.06f), st, sb.length, F); sb.setSpan(ForegroundColorSpan(p.ink), st, sb.length, F) }
-                'b' -> { sb.append(if (b.depth == 0) "•  " else "–  "); append(sb, b.text, p) }
+                'b' -> { sb.append(when (b.depth) { 0 -> "•  "; 1 -> "◦  "; else -> "▪  " }); append(sb, b.text, p) }
                 'n' -> { sb.append(b.tag).append(".  "); append(sb, b.text, p) }
                 'q' -> { append(sb, b.text, p, AiParse.ITALIC) }
                 'r' -> { prev = 'r'; continue }

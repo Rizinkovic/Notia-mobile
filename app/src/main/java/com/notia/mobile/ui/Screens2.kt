@@ -239,7 +239,7 @@ class VaultScreen(private val a: MainActivity) : Screen() {
             val s = p1.text.toString()
             if (!Vault.valid(s)) err.text = L("Use 5 digits, or 6+ characters with a letter and a number.", "5 chiffres, ou 6 caractères minimum avec une lettre et un chiffre.")
             else if (s != p2.text.toString()) err.text = L("The two entries differ.", "Les deux saisies diffèrent.")
-            else { Vault.setSecret(a, s); entries = ArrayList(); render() }
+            else { Vault.setSecret(a, s); entries = Vault.load(a); render() }
         })
     }
 
@@ -289,7 +289,7 @@ class VaultScreen(private val a: MainActivity) : Screen() {
                     put(a.text(if (e.id in revealed) e.pass else "••••••••", 14f, Th.accent).apply { typeface = android.graphics.Typeface.MONOSPACE }, MATCH, WRAP, 0f, 0, 6, 0, 0)
                 }, 0, WRAP, 1f)
                 put(a.iconBtn(if (e.id in revealed) R.drawable.ic_eye_off else R.drawable.ic_eye, L("Show", "Afficher"), Th.sub, 20) { if (!revealed.add(e.id)) revealed.remove(e.id); render() })
-                put(a.iconBtn(R.drawable.ic_doc, L("Copy", "Copier"), Th.sub, 20) { copy(e.pass) })
+                put(a.iconBtn(R.drawable.ic_copy, L("Copy", "Copier"), Th.sub, 20) { copy(e.pass) })
                 put(a.iconBtn(R.drawable.ic_delete, L("Delete", "Supprimer"), Th.danger, 20) {
                     a.confirm(L("Delete this password?", "Supprimer ce mot de passe ?"), e.site, L("Delete", "Supprimer")) { list.remove(e); Vault.save(a, list); render() }
                 })

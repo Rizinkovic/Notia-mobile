@@ -21,7 +21,10 @@ object Diagram {
 
     private val TOKEN = Regex("^\\s*([^\\[({]*?)\\s*(?:\\[(.*)]|\\((.*)\\)|\\{(.*)})?\\s*$")
 
-    fun parse(src: String): Model? {
+    /** Never throws: a broken or hostile diagram is simply not drawn (it stays a code block). */
+    fun parse(src: String): Model? = try { parseUnsafe(src.take(6000)) } catch (e: Throwable) { null }
+
+    private fun parseUnsafe(src: String): Model? {
         val nodes = ArrayList<Node>(); val byId = HashMap<String, Int>(); val edges = ArrayList<Edge>()
         fun node(tok: String): Int? {
             val m = TOKEN.matchEntire(tok.trim()) ?: return null
@@ -36,11 +39,11 @@ object Diagram {
             val key = id.ifEmpty { label }
             val at = byId[key]
             if (at != null) { if (label.isNotEmpty()) { nodes[at].label = label.trim(); nodes[at].shape = shape }; return at }
-            nodes.add(Node(key, label.trim().ifEmpty { key }, shape)); byId[key] = nodes.size - 1
+            nodes.add(Node(key.take(60), label.trim().ifEmpty { key }.take(90), shape)); byId[key] = nodes.size - 1
             return nodes.size - 1
         }
-        for (raw in src.lines()) {
-            var line = raw.trim().replace("→", "->").replace("-->", "->")
+        for (raw in src.lines().take(80)) {
+            var line = raw.trim().take(240).replace("→", "->").replace("-->", "->")
             if (line.isEmpty() || line.startsWith("#") || line.startsWith("//")) continue
             var label = ""
             val colon = line.lastIndexOf(':')
@@ -50,7 +53,7 @@ object Diagram {
             var prev = node(parts[0]) ?: continue
             for (k in 1 until parts.size) {
                 val cur = node(parts[k]) ?: continue
-                edges.add(Edge(prev, cur, if (k == parts.size - 1) label else "")); prev = cur
+                if (edges.size < 150) edges.add(Edge(prev, cur, if (k == parts.size - 1) label.take(40) else "")); prev = cur
             }
         }
         if (nodes.isEmpty() || nodes.size > 40) return null

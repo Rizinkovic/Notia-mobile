@@ -1,5 +1,6 @@
 package com.notia.mobile.doc
 
+import com.notia.mobile.ui.MathSpan
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -131,25 +132,59 @@ object PdfAndroid : PdfAssets {
 
     override fun picture(bytes: ByteArray, widthPt: Float): PdfImage? = Images.forPdf(bytes, widthPt)
 
+    /** Set once per process by NotiaApp: the bundled fonts live in the app assets. */
+    @Volatile var assets: android.content.res.AssetManager? = null
+    private val faces = HashMap<String, Typeface?>()
+
+    private fun face(f: Fmt): Typeface? {
+        val nf = com.notia.mobile.core.NoteFonts.find(f.font) ?: return null
+        val key = nf.file + if (f.b) "-b" else "-r"
+        synchronized(faces) {
+            if (!faces.containsKey(key)) faces[key] = try { assets?.let { Typeface.createFromAsset(it, "fonts/$key.ttf") } } catch (e: Throwable) { null }
+            return faces[key]
+        }
+    }
+
+    private class FontSpan(val tf: Typeface, val italic: Boolean) : android.text.style.MetricAffectingSpan() {
+        override fun updateDrawState(p: android.text.TextPaint) { p.typeface = tf; if (italic) p.textSkewX = -0.22f }
+        override fun updateMeasureState(p: android.text.TextPaint) { p.typeface = tf; if (italic) p.textSkewX = -0.22f }
+    }
+
     private fun colorOf(hex: String?, def: Int): Int = try { if (hex == null) def else Color.parseColor("#$hex") } catch (e: Exception) { def }
 
     override fun raster(p: Para, widthPt: Float): RasterPara? {
         val sb = SpannableStringBuilder()
         var colored = false
+        var centered = false
         if (p.prefix != null) sb.append(p.prefix)
         for (r in p.runs) when (r) {
             is TextRun -> {
-                val s = sb.length; sb.append(r.text); val e = sb.length
-                if (e == s) continue
                 val f = r.fmt; val fl = Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-                val style = (if (f.b) Typeface.BOLD else 0) or (if (f.i) Typeface.ITALIC else 0)
-                if (style != 0) sb.setSpan(StyleSpan(style), s, e, fl)
-                if (f.u) sb.setSpan(UnderlineSpan(), s, e, fl)
-                if (f.code) sb.setSpan(TypefaceSpan("monospace"), s, e, fl)
-                if (f.color != null) { sb.setSpan(ForegroundColorSpan(colorOf(f.color, Color.BLACK)), s, e, fl); colored = true }
-                if (f.bg != null) { sb.setSpan(BackgroundColorSpan(colorOf(f.bg, Color.YELLOW)), s, e, fl); colored = true }
                 val size = if (f.size > 0) f.size / 2f else if (f.code) 10f else 11f
-                sb.setSpan(AbsoluteSizeSpan(Math.round(size * SCALE), false), s, e, fl)
+                val tf = if (f.code) null else face(f)
+                val segs = com.notia.mobile.core.MathSplit.split(r.text)
+                val soleDisplay = segs.size == 1 && segs[0].math && segs[0].display && p.runs.size == 1
+                if (soleDisplay) centered = true
+                for (g in segs) {
+                    val s = sb.length
+                    if (g.math) sb.append('\uFFFC') else sb.append(g.text)
+                    val e = sb.length
+                    if (e == s) continue
+                    val ink = colorOf(f.color, Color.BLACK)
+                    if (g.math) {
+                        sb.setSpan(MathSpan(g.text, ink, com.notia.mobile.core.MathText.plain(g.text)), s, e, fl)
+                        sb.setSpan(AbsoluteSizeSpan(Math.round(size * (if (g.display) 1.25f else 1f) * SCALE), false), s, e, fl)
+                        continue
+                    }
+                    val style = (if (f.b) Typeface.BOLD else 0) or (if (f.i) Typeface.ITALIC else 0)
+                    if (tf != null) sb.setSpan(FontSpan(tf, f.i), s, e, fl)
+                    else if (style != 0) sb.setSpan(StyleSpan(style), s, e, fl)
+                    if (f.u) sb.setSpan(UnderlineSpan(), s, e, fl)
+                    if (f.code) sb.setSpan(TypefaceSpan("monospace"), s, e, fl)
+                    if (f.color != null) { sb.setSpan(ForegroundColorSpan(ink), s, e, fl); colored = true }
+                    if (f.bg != null) { sb.setSpan(BackgroundColorSpan(colorOf(f.bg, Color.YELLOW)), s, e, fl); colored = true }
+                    sb.setSpan(AbsoluteSizeSpan(Math.round(size * SCALE), false), s, e, fl)
+                }
             }
             is LineBreak -> sb.append('\n')
             is ImageRun -> {}
@@ -157,7 +192,7 @@ object PdfAndroid : PdfAssets {
         if (sb.isEmpty()) return null
         val wPx = Math.max(40, Math.round(widthPt * SCALE))
         val paint = TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { textSize = 11f * SCALE; color = Color.BLACK }
-        val align = when (p.align) { "center" -> Layout.Alignment.ALIGN_CENTER; "right" -> Layout.Alignment.ALIGN_OPPOSITE; else -> Layout.Alignment.ALIGN_NORMAL }
+        val align = when (if (centered) "center" else p.align) { "center" -> Layout.Alignment.ALIGN_CENTER; "right" -> Layout.Alignment.ALIGN_OPPOSITE; else -> Layout.Alignment.ALIGN_NORMAL }
         val b = StaticLayout.Builder.obtain(sb, 0, sb.length, paint, wPx).setAlignment(align).setLineSpacing(0f, 1.3f)
         if (p.align == "justify" && android.os.Build.VERSION.SDK_INT >= 26) b.setJustificationMode(Layout.JUSTIFICATION_MODE_INTER_WORD)
         val l = b.build()

@@ -67,6 +67,7 @@ private val SELF_CLOSE = Regex("<(?!(?:$VOID_TAGS)\\b)([a-zA-Z][a-zA-Z0-9:]*)(\\
 
 class PlainBook(private val file: File, private val html: Boolean) : TextBook() {
     override fun contentHtml(): String {
+        if (file.length() > 40L * 1024 * 1024) throw BookException("big", "This text file is too large (40 MB maximum).")
         val t = decodeText(file.readBytes())
         if (t.isBlank()) throw BookException("empty", "The book appears to be empty.")
         return if (html) t else "<div class=\"txt\">" + esc(t) + "</div>"
@@ -578,7 +579,7 @@ class CbzBook(file: File) : TextBook() {
 fun openTextBook(kind: String, file: File): TextBook = when (kind) {
     "epub" -> EpubBook(file)
     "cbz" -> CbzBook(file)
-    "mobi" -> MobiBook(file.readBytes())
+    "mobi" -> { if (file.length() > 120L * 1024 * 1024) throw BookException("big", "This book is too large to open."); MobiBook(file.readBytes()) }
     "docx" -> DocxBook(file)
     "html" -> PlainBook(file, true)
     else -> PlainBook(file, false)

@@ -29,8 +29,14 @@ class DiagramView(ctx: Context, private val m: Diagram.Model, private val ink: I
 
     private fun lay(s: String, w: Int) = StaticLayout(s, tp, Math.max(w, 1), Layout.Alignment.ALIGN_CENTER, 1.05f, 0f, false)
 
+    private var broken = false
+
     override fun onMeasure(wSpec: Int, hSpec: Int) {
-        val w = MeasureSpec.getSize(wSpec)
+        try { measureDiagram(wSpec) } catch (e: Throwable) { broken = true; setMeasuredDimension(Math.max(1, MeasureSpec.getSize(wSpec)), (40 * d).toInt()) }
+    }
+
+    private fun measureDiagram(wSpec: Int) {
+        val w = Math.max((200 * d).toInt(), MeasureSpec.getSize(wSpec))
         val cols = Math.max(1, m.rowSize.maxOrNull() ?: 1)
         val pad = 10 * d; val gap = 14 * d
         val nodeW = Math.min(w - 2 * pad, Math.max(120 * d, (w - 2 * pad - gap * (cols - 1)) / cols)).let { Math.min(it, 220 * d) }
@@ -52,6 +58,11 @@ class DiagramView(ctx: Context, private val m: Diagram.Model, private val ink: I
     }
 
     override fun onDraw(c: Canvas) {
+        if (broken || rects.size != m.nodes.size) return
+        try { drawDiagram(c) } catch (e: Throwable) { broken = true }
+    }
+
+    private fun drawDiagram(c: Canvas) {
         val w = width.toFloat()
         // arrows first, so boxes sit on top of them
         for (e in m.edges) {

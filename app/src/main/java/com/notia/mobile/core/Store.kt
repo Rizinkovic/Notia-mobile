@@ -12,9 +12,14 @@ import java.util.concurrent.Executors
 
 class Note(val id: String, var title: String, html: String, var cat: String?, val created: Long, var modified: Long) {
     var html: String = html
-        set(v) { field = v; text = plain(v); media = hasMedia(v) }
-    var text: String = plain(html)
-    var media: Boolean = hasMedia(html)
+        set(v) { field = v; cache = null }
+    private var cache: Derived? = null
+    private class Derived(val text: String, val lower: String, val preview: String, val media: Boolean)
+    private fun d(): Derived = cache ?: plain(html).let { Derived(it, it.lowercase(), it.take(140), hasMedia(html)) }.also { cache = it }
+    val text: String get() = d().text
+    val lower: String get() = d().lower
+    val preview: String get() = d().preview
+    val media: Boolean get() = d().media
 }
 
 class Cat(val id: String, var name: String, val color: String)
@@ -263,6 +268,11 @@ object Store {
 
     fun addCat(name: String): Cat {
         val c = Cat(newId(), name, CAT_COLORS[cats.size % CAT_COLORS.size]); cats.add(c); saveState(); return c
+    }
+
+    fun renameCat(id: String, name: String) {
+        val n = name.trim(); if (n.isEmpty()) return
+        cats.firstOrNull { it.id == id }?.let { it.name = n; saveState() }
     }
 
     fun removeCat(id: String) {

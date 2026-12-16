@@ -58,7 +58,7 @@ class EditorScreen(private val a: MainActivity, private val id: String) : Screen
     private val chips = a.hbox()
     private val penBar = PenBar(a) { js("penUndo()") }
     private var penDown = false
-    private var chars = note?.text?.length ?: 0
+    private var chars = 0
     private var done = false
     private val title = a.field(L("Title", "Titre")).apply {
         background = null; textSize = 26f; typeface = Typeface.DEFAULT_BOLD; setPadding(a.dp(20), a.dp(4), a.dp(20), a.dp(4))
@@ -75,6 +75,7 @@ class EditorScreen(private val a: MainActivity, private val id: String) : Screen
             if (n.title.isBlank() && n.html.isBlank()) { title.requestFocus(); (a.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).showSoftInput(title, 0) }
         }) }
         @JavascriptInterface fun change(html: String, count: Int) { a.post(Runnable { onText(html, count) }) }
+        @JavascriptInterface fun count(n: Int) { a.post(Runnable { chars = n; updateMeta() }) }
         @JavascriptInterface fun image(pct: Int) { a.post(Runnable { imageSheet(pct) }) }
         @JavascriptInterface fun noPad() { a.post(Runnable { a.toast(L("Pen mode writes on pictures and scanned pages. Tap “Handwriting page” in the tools to add a blank page to write on.", "Le mode stylo écrit sur les images et les pages scannées. Touchez « Page manuscrite » dans les outils pour ajouter une page vierge.")) }) }
         @JavascriptInterface fun noImage() { a.post(Runnable { a.toast(L("Tap a picture in the note to select it, then drag its round handle or use this button.", "Touchez une image de la note pour la sélectionner, puis faites glisser sa poignée ronde ou utilisez ce bouton.")) }) }
@@ -145,6 +146,13 @@ class EditorScreen(private val a: MainActivity, private val id: String) : Screen
         web.addJavascriptInterface(Bridge(), "Notia")
         web.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest) = true
+            override fun shouldInterceptRequest(v: WebView, r: WebResourceRequest): android.webkit.WebResourceResponse? {
+                val u = r.url
+                if (u.host == "notia.local" && u.path?.matches(Regex("/fonts/[a-z0-9-]+\\.ttf")) == true) {
+                    return try { android.webkit.WebResourceResponse("font/ttf", null, a.assets.open("fonts/" + u.lastPathSegment)) } catch (e: Exception) { null }
+                }
+                return null
+            }
         }
         // pen mode (pen bar open): the stylus draws on pictures and scanned pages; fingers keep scrolling and editing as usual
         val density = a.resources.displayMetrics.density
@@ -208,7 +216,7 @@ class EditorScreen(private val a: MainActivity, private val id: String) : Screen
                 tIcon(R.drawable.ic_mic, L("Dictate (speech to text)", "Dicter (voix en texte)"), Th.accent) { SpeechUi.dictate(a, L("Insert in note", "Insérer dans la note")) { t -> js("ins(" + org.json.JSONObject.quote(NoteMaker.htmlOfText(t)) + ")") } },
                 tIcon(R.drawable.ic_lens, L("Read text with the camera", "Lire du texte avec la caméra"), Th.accent) { a.push(LensScreen(a, false) { t -> js("ins(" + org.json.JSONObject.quote(NoteMaker.htmlOfText(t)) + ")") }) },
                 tIcon(R.drawable.ic_translate, L("Translator", "Traducteur"), Th.accent) { a.push(TranslateScreen(a)) },
-                View(a),
+                tText("Aa", Typeface.BOLD, false, L("Font", "Police"), Th.accent) { fontSheet() },
             ))
             put(View(a).apply { setBackgroundColor(Th.line) }, MATCH, 1, 0f, 8, 4, 8, 4)
         }
@@ -235,7 +243,7 @@ class EditorScreen(private val a: MainActivity, private val id: String) : Screen
         root.put(bar)
 
         val html = Pages.load(a, "editor.html", mapOf("%NONCE%" to Pages.nonce(), "%BG%" to cssColor(Th.bg), "%INK%" to cssColor(Th.ink), "%SUB%" to cssColor(Th.sub),
-            "%ACCENT%" to cssColor(Th.accent), "%PH%" to esc(L("Start writing…", "Commencez à écrire…"))))
+            "%ACCENT%" to cssColor(Th.accent), "%FONTS%" to com.notia.mobile.core.NoteFonts.fontFaceCss(), "%PH%" to esc(L("Start writing…", "Commencez à écrire…"))))
         web.loadDataWithBaseURL("https://notia.local/", html, "text/html", "utf-8", null)
         if (n == null) a.post(Runnable { a.pop() })
     }
@@ -303,6 +311,27 @@ class EditorScreen(private val a: MainActivity, private val id: String) : Screen
             repeat(5 - chunk.size) { r.put(View(a), 0, a.dp(56), 1f) }
             s.body.put(r)
         }
+        s.show()
+    }
+
+    /** Font picker: each name is drawn in its own (look-alike) face. Applies to the selected text, or to the whole note when nothing is selected. */
+    private fun fontSheet() {
+        val s = Sheet(a, L("Font", "Police"))
+        s.body.put(a.text(L("Applies to the selected text, or to the whole note if nothing is selected.", "S’applique au texte sélectionné, ou à toute la note si rien n’est sélectionné."), 13f, Th.sub), MATCH, WRAP, 0f, 0, 0, 0, 10)
+        s.body.put(a.hbox {
+            background = a.pressable(Th.card, 16f, Th.line); setPadding(a.dp(16), 0, a.dp(16), 0); minimumHeight = a.dp(48); isClickable = true
+            put(a.text(L("Default font", "Police par défaut"), 16f, Th.ink, true), 0, WRAP, 1f)
+            setOnClickListener { s.dismiss(); js("fontName('sans-serif')") }
+        }, MATCH, WRAP, 0f, 0, 0, 0, 8)
+        for (f in com.notia.mobile.core.NoteFonts.ALL) {
+            val tf = try { Typeface.createFromAsset(a.assets, "fonts/${f.file}-r.ttf") } catch (e: Throwable) { Typeface.DEFAULT }
+            s.body.put(a.hbox {
+                background = a.pressable(Th.card, 16f, Th.line); setPadding(a.dp(16), 0, a.dp(16), 0); minimumHeight = a.dp(50); isClickable = true
+                put(a.text(f.name, 18f, Th.ink, false).apply { typeface = tf }, 0, WRAP, 1f)
+                setOnClickListener { s.dismiss(); js("fontName(" + JSONObject.quote(f.name) + ")") }
+            }, MATCH, WRAP, 0f, 0, 0, 0, 8)
+        }
+        s.body.put(a.text(L("On the phone and in PDF files, free look-alike fonts with the same proportions are used (Tinos for Times New Roman, Arimo for Arial, Carlito for Calibri…). Word files keep the real font names.", "Sur le téléphone et dans les PDF, des polices libres aux proportions identiques sont utilisées (Tinos pour Times New Roman, Arimo pour Arial, Carlito pour Calibri…). Les fichiers Word gardent les vrais noms de police."), 12f, Th.sub), MATCH, WRAP, 0f, 0, 4, 0, 0)
         s.show()
     }
 
@@ -468,37 +497,13 @@ class EditorScreen(private val a: MainActivity, private val id: String) : Screen
         val n = note ?: return
         sync {
             val s = Sheet(a, L("Share note", "Partager la note"))
-            s.row(R.drawable.ic_doc, L("PDF", "PDF")) { export(true) }
+            s.row(R.drawable.ic_doc, L("PDF (maths typeset)", "PDF (maths mises en forme)")) { export(true) }
+            s.row(R.drawable.ic_s_quiz, L("Quiz & flashcards from this note", "Quiz et fiches à partir de cette note")) { note?.let { StudyUi.maker(a, it.title.ifBlank { L("Note", "Note") }, it.text) } }
             s.row(R.drawable.ic_doc, L("Word (DOCX)", "Word (DOCX)")) { export(false) }
-            s.row(R.drawable.ic_doc, L("LaTeX for Overleaf (.zip)", "LaTeX pour Overleaf (.zip)")) { exportLatex(0) }
-            s.row(R.drawable.ic_doc, L("LaTeX source (.tex)", "Source LaTeX (.tex)")) { exportLatex(1) }
-            s.row(R.drawable.ic_copy, L("Copy LaTeX", "Copier le LaTeX")) { exportLatex(2) }
             s.row(R.drawable.ic_chat, L("Text (email, WhatsApp, Telegram…)", "Texte (e-mail, WhatsApp, Telegram…)")) { Exporter.shareText(a, n) }
             s.row(R.drawable.ic_wifi, L("Send over Wi-Fi", "Envoyer par Wi-Fi")) { a.push(TransferScreen(a, n.id)) }
             s.show()
         }
-    }
-
-    /** mode 0 = zip project, 1 = .tex file, 2 = copy the source. A phone has no TeX engine: the PDF comes from Overleaf (or any TeX), which is why the zip is the first choice. */
-    private fun exportLatex(mode: Int) {
-        val n = note ?: return
-        a.toast(L("Writing LaTeX…", "Écriture du LaTeX…"))
-        Thread {
-            try {
-                if (mode == 2) {
-                    val tex = Exporter.latexProject(n).tex
-                    a.post(Runnable {
-                        (a.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("LaTeX", tex))
-                        a.toast(L("LaTeX copied. Paste it into Overleaf.", "LaTeX copié. Collez-le dans Overleaf."))
-                    })
-                } else {
-                    val f = Exporter.latexFile(a, n, mode == 0)
-                    a.post(Runnable { Exporter.shareFile(a, f, if (mode == 0) Exporter.MIME_ZIP else Exporter.MIME_TEX) })
-                }
-            } catch (e: Throwable) {
-                a.post(Runnable { a.toast(L("The LaTeX export failed. Try again.", "L’export LaTeX a échoué. Réessayez.")) })
-            }
-        }.start()
     }
 
     private fun export(pdf: Boolean) {

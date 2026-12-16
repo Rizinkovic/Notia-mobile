@@ -28,7 +28,8 @@ object DocxWriter {
         }
 
         fun runXml(t: String, f: Fmt, linkId: String?): String {
-            val rpr = (if (f.code) "<w:rFonts w:ascii=\"Courier New\" w:hAnsi=\"Courier New\"/>" else "") +
+            val face = if (f.code) "Courier New" else f.font
+            val rpr = (if (face != null) "<w:rFonts w:ascii=\"$face\" w:hAnsi=\"$face\" w:cs=\"$face\" w:eastAsia=\"$face\"/>" else "") +
                 (if (f.b) "<w:b/>" else "") + (if (f.i) "<w:i/>" else "") +
                 (if (f.color != null) "<w:color w:val=\"${f.color}\"/>" else "") +
                 (if (f.size > 0) "<w:sz w:val=\"${f.size}\"/>" else "") +

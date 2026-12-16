@@ -46,6 +46,42 @@ class NotiaApp : Application() {
         super.onCreate()
         com.notia.mobile.sys.CrashGuard.install(this)
         Reminders.channels(this)
+        com.notia.mobile.doc.PdfAndroid.assets = assets
+        if (!procName().contains(':')) installSafetyNet()
+    }
+
+    /**
+     * A drawing, layout or listener bug in one screen must not close the whole app (and lose what the person is doing). Errors raised on the
+     * main thread whose stack passes through Notia's own code are logged and skipped; anything else, or a burst of errors, still crashes
+     * normally so real faults are never hidden.
+     */
+    private fun procName(): String = try {
+        if (android.os.Build.VERSION.SDK_INT >= 28) Application.getProcessName() else java.io.File("/proc/self/cmdline").readText().trim { it <= ' ' }
+    } catch (e: Throwable) { "" }
+
+    private fun installSafetyNet() {
+        val h = android.os.Handler(android.os.Looper.getMainLooper())
+        h.post {
+            val recent = ArrayDeque<Long>()
+            while (true) {
+                try { android.os.Looper.loop(); return@post } catch (e: Throwable) {
+                    val ours = e.stackTrace.any { it.className.startsWith("com.notia.mobile") } || e is OutOfMemoryError || e is StackOverflowError
+                    val now = android.os.SystemClock.uptimeMillis()
+                    recent.addLast(now); while (recent.isNotEmpty() && now - recent.first() > 10_000) recent.removeFirst()
+                    if (!ours || recent.size > 4) throw e
+                    try {
+                        val sw = java.io.StringWriter(); e.printStackTrace(java.io.PrintWriter(sw))
+                        java.io.File(filesDir, "survived.log").writeText(sw.toString().take(6000))
+                    } catch (x: Throwable) {}
+                    try { com.notia.mobile.ui.Favicons.trim() } catch (x: Throwable) {}
+                }
+            }
+        }
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= TRIM_MEMORY_RUNNING_LOW) try { com.notia.mobile.ui.Favicons.trim() } catch (e: Throwable) {}
     }
 }
 

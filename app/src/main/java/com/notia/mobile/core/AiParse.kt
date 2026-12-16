@@ -114,7 +114,7 @@ object AiParse {
 
     private val HEAD = Regex("^(#{1,6})\\s+(.*)$")
     private val RULE = Regex("^([-*_])(\\s*\\1){2,}$")
-    private val BUL = Regex("^[-*+•]\\s+(.*)$")
+    private val BUL = Regex("^[-*+•–—·‣◦▪●○■□➢➤✓✔▸►]\\s+(.*)$")
     private val NUM = Regex("^(\\d+)[.)]\\s+(.*)$")
     private val SEP = Regex("^\\|?\\s*:?-{2,}:?\\s*(\\|\\s*:?-{2,}:?\\s*)*\\|?$")
 
@@ -143,7 +143,8 @@ object AiParse {
     class Text(val md: String) : Seg()
     /** [aligns]: 0 left, 1 centre, 2 right. Every row has exactly as many cells as the header. */
     class Table(val rows: List<List<String>>, val aligns: List<Int>) : Seg()
-    class Code(val lang: String, val body: String) : Seg()
+    /** [closed] is false while the closing fence has not arrived yet (an answer still streaming). */
+    class Code(val lang: String, val body: String, val closed: Boolean = true) : Seg()
     class Formula(val latex: String) : Seg()
 
     private fun cells(line: String): List<String> {
@@ -177,7 +178,7 @@ object AiParse {
                 flushText()
                 val lang = t.removePrefix("```").trim(); val body = StringBuilder(); i++
                 while (i < lines.size && !lines[i].trim().startsWith("```")) { body.append(lines[i]).append('\n'); i++ }
-                out.add(Code(lang, body.toString().trimEnd('\n'))); i++; continue
+                out.add(Code(lang, body.toString().trimEnd('\n'), i < lines.size)); i++; continue
             }
             if (t.startsWith("$$") || t.startsWith("\\[")) {
                 val open = if (t.startsWith("$$")) "$$" else "\\["; val close = if (open == "$$") "$$" else "\\]"

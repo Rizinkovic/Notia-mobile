@@ -13,6 +13,7 @@ import android.widget.TableLayout
 import android.widget.TableRow
 import android.widget.TextView
 import com.notia.mobile.MainActivity
+import com.notia.mobile.R
 import com.notia.mobile.core.AiParse
 
 /**
@@ -56,6 +57,7 @@ class AiBody(private val a: MainActivity, private val pal: AiMd.Pal, private val
     /** A ```diagram block drawn as a flowchart; if it cannot be read, it stays a normal code block. */
     private fun diagramView(c: AiParse.Code): View? {
         val m = com.notia.mobile.core.Diagram.parse(c.body) ?: return null
+        if (m.layer.size != m.nodes.size) return null
         return a.vbox {
             background = a.rounded(pal.codeBg, 12f)
             put(DiagramView(a, m, pal.ink, pal.accent, pal.sub, pal.codeBg), MATCH, WRAP, 0f, 4, 6, 4, 6)
@@ -67,10 +69,9 @@ class AiBody(private val a: MainActivity, private val pal: AiMd.Pal, private val
         put(a.hbox {
             setPadding(a.dp(12), a.dp(6), a.dp(6), 0)
             put(a.text(c.lang.ifBlank { L("code", "code") }, 11f, Th.sub, true), 0, WRAP, 1f)
-            put(a.text(L("Copy", "Copier"), 12f, Th.accent, true).apply {
-                setPadding(a.dp(10), a.dp(6), a.dp(10), a.dp(6)); isClickable = true
-                setOnClickListener { (a.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Notia", c.body)); a.toast(L("Copied.", "Copié.")) }
-            }, WRAP, WRAP)
+            put(a.iconBtn(R.drawable.ic_copy, L("Copy", "Copier"), Th.sub, 18) {
+                (a.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Notia", c.body)); a.toast(L("Copied.", "Copié."))
+            }, a.dp(36), a.dp(36))
         })
         put(HorizontalScrollView(a).apply {
             isHorizontalScrollBarEnabled = false; overScrollMode = OVER_SCROLL_NEVER
@@ -98,12 +99,24 @@ class AiBody(private val a: MainActivity, private val pal: AiMd.Pal, private val
             when (s) {
                 is AiParse.Text -> { kind = "t"; key = s.md }
                 is AiParse.Table -> { kind = "tb"; key = s.rows.toString() + s.aligns }
-                is AiParse.Code -> { kind = "c"; key = s.lang + "\u0000" + s.body }
+                is AiParse.Code -> { kind = "c"; key = s.lang + "\u0000" + s.body + s.closed }
                 is AiParse.Formula -> { kind = "m"; key = s.latex }
             }
             if (i < views.size && keys[i] == key && kinds[i] == kind) continue
             if (i < views.size && kinds[i] == "t" && kind == "t") { (views[i] as TextView).text = AiMd.render((s as AiParse.Text).md, pal); keys[i] = key; continue }
-            val v = when (s) { is AiParse.Text -> textView(s.md); is AiParse.Table -> tableView(s); is AiParse.Code -> (if (s.lang.trim().lowercase() == "diagram") diagramView(s) else null) ?: codeView(s); is AiParse.Formula -> formulaView(s) }
+            val v = try {
+                when (s) {
+                    is AiParse.Text -> textView(s.md); is AiParse.Table -> tableView(s); is AiParse.Formula -> formulaView(s)
+                    is AiParse.Code -> when {
+                        s.lang.trim().lowercase() != "diagram" -> codeView(s)
+                        !s.closed -> a.text(L("Drawing the diagram…", "Dessin du schéma…"), 13f, Th.sub).apply { setPadding(a.dp(4), a.dp(8), a.dp(4), a.dp(8)) }   // drawn once the block is complete
+                        else -> diagramView(s) ?: codeView(s)
+                    }
+                }
+            } catch (e: Throwable) {
+                // one block that cannot be built must never take the app down: show its text instead
+                a.text(when (s) { is AiParse.Text -> s.md; is AiParse.Code -> s.body; is AiParse.Formula -> s.latex; is AiParse.Table -> s.rows.joinToString("\n") { it.joinToString("  |  ") } }, 14f, Th.ink)
+            }
             val lp = LayoutParams(if (kind == "t") WRAP else MATCH, WRAP).also { it.topMargin = if (i == 0) 0 else a.dp(8) }
             if (i < views.size) { removeViewAt(i); addView(v, i, lp); views[i] = v; kinds[i] = kind; keys[i] = key }
             else { addView(v, lp); views.add(v); kinds.add(kind); keys.add(key) }
