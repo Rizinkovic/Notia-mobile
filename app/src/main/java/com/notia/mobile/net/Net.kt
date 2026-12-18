@@ -29,6 +29,9 @@ import java.net.URL
  *                                      file(s), GET /<hex>/<n>/ downloads file n. The phone downloads and imports them (md/txt/html become
  *                                      notes, pdf/docx/epub/... go to the Library). Tokens there are 1-16 hex digits, not always 32.
  * A sync address that answers with that page (instead of JSON) is treated as a file share too.
+ * Book transfer (Library, see BookNet): token = 32 lowercase hex characters, one per session:
+ *   http://<ip>:<port>/<token>/book          the sender serves one book: the phone GETs it into its Library
+ *   http://<ip>:<port>/<token>/book-inbox    Notia Desktop "Receive a book": the phone POSTs the chosen book to it
  */
 object Net {
     const val PORT = 8765
@@ -105,13 +108,15 @@ object Net {
         return a == 10 || (a == 172 && b in 16..31) || (a == 192 && b == 168) || (a == 169 && b == 254) || (a == 100 && b in 64..127)
     }
 
-    /** What a scanned QR code is: "sync" (desktop gives notes), "inbox" (desktop takes notes) or "files" (desktop file share). */
+    /** What a scanned QR code is: "sync" (desktop gives notes), "inbox" (desktop takes notes), "files" (desktop file share), "book" (a book to receive) or "bookinbox" (the desktop receives a book). */
     class Link(val kind: String, val url: URL)
 
     // Tokens are lowercase hex. Notia Desktop's Wi-Fi share makes them from a 64-bit number (1 to 16 digits), the sync codes use 32.
     private val RX_SYNC = Regex("^/[a-f0-9]{6,64}/(notes|sync)/?$")
     private val RX_INBOX = Regex("^/[a-f0-9]{6,64}/inbox/?$")
     private val RX_FILES = Regex("^/[a-f0-9]{1,64}/?$")
+    private val RX_BOOK = Regex("^/[a-f0-9]{32}/book/?$")
+    private val RX_BOOK_INBOX = Regex("^/[a-f0-9]{32}/book-inbox/?$")
 
     /** Classifies a QR value or pasted link. Returns null unless it is a Notia link on a local network. */
     fun parseLink(s: String): Link? = try {
@@ -120,6 +125,8 @@ object Net {
         else when {
             RX_SYNC.matches(u.path) -> Link("sync", u)
             RX_INBOX.matches(u.path) -> Link("inbox", u)
+            RX_BOOK.matches(u.path) -> Link("book", u)
+            RX_BOOK_INBOX.matches(u.path) -> Link("bookinbox", u)
             RX_FILES.matches(u.path) -> Link("files", u)
             else -> null
         }
@@ -130,7 +137,7 @@ object Net {
      * the default route, so a plain connection to 192.168.x.x would leave through the cellular network and fail.
      */
     @Suppress("DEPRECATION")
-    private fun lan(ctx: Context): android.net.Network? = try {
+    internal fun lan(ctx: Context): android.net.Network? = try {
         val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         cm.allNetworks.firstOrNull { n ->
             val c = cm.getNetworkCapabilities(n)
@@ -138,7 +145,7 @@ object Net {
         }
     } catch (e: Exception) { null }
 
-    private fun open(ctx: Context, u: URL, bound: Boolean): HttpURLConnection =
+    internal fun open(ctx: Context, u: URL, bound: Boolean): HttpURLConnection =
         ((if (bound) lan(ctx)?.openConnection(u) else null) ?: u.openConnection()) as HttpURLConnection
 
     private fun open(ctx: Context, u: URL): HttpURLConnection = open(ctx, u, true)
@@ -151,7 +158,7 @@ object Net {
      * GET with one retry on the other route: first through the Wi-Fi network itself, then through Android's default route
      * (some phones and VPN setups only work with one of the two). Returns content type and body.
      */
-    private fun get(ctx: Context, u: URL, limit: Int, readMs: Int = 20000): Pair<String, ByteArray> {
+    internal fun get(ctx: Context, u: URL, limit: Int, readMs: Int = 20000): Pair<String, ByteArray> {
         var last: Exception? = null
         val routes = if (lan(ctx) != null) booleanArrayOf(true, false) else booleanArrayOf(false)
         for (bound in routes) {

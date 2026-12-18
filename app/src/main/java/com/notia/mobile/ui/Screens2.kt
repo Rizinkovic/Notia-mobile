@@ -455,6 +455,7 @@ class TransferScreen(private val a: MainActivity, pre: String? = null) : Screen(
             "sync" -> sync(l.url)
             "inbox" -> sendInbox(l.url)
             "files" -> importShared(l.url)
+            "book", "bookinbox" -> BookShare.handle(a, v)
             else -> a.info(L("Not a Notia code", "Ce n’est pas un code Notia"), L("This is not a Notia sync code for your local network. Use the code shown by Notia Desktop (same Wi-Fi).", "Ce n’est pas un code de synchronisation Notia de votre réseau local. Utilisez le code affiché par Notia Desktop (même Wi-Fi)."))
         }
     }
@@ -490,7 +491,8 @@ class TransferScreen(private val a: MainActivity, pre: String? = null) : Screen(
         busy = true
         a.toast(L("Downloading from the desktop…", "Téléchargement depuis le bureau…"))
         Thread {
-            var notes = 0; var books = 0; var skipped = 0
+            var notes = 0; var skipped = 0
+            val toLibrary = ArrayList<Pair<java.io.File, String>>()   // books: added after the loop, asking which book to remove when the Library is full
             var failure: Throwable? = null
             try {
                 val files = Net.sharedFiles(a, u)
@@ -520,24 +522,24 @@ class TransferScreen(private val a: MainActivity, pre: String? = null) : Screen(
                                 val tmp = java.io.File(a.cacheDir, "dl-" + System.nanoTime() + "." + ext.ifEmpty { "bin" })
                                 try {
                                     tmp.writeBytes(bytes)
-                                    if (com.notia.mobile.sys.Library.EXT.contains(ext) && Store.books.size < com.notia.mobile.sys.Library.MAX_BOOKS) {
-                                        val b = com.notia.mobile.sys.Library.import(a, android.net.Uri.fromFile(tmp)).also { it.title = stem }
-                                        a.runOnUiThread { Store.books.add(0, b); Store.saveLib() }
-                                        books++
-                                    } else skipped++
-                                } catch (e: Exception) { skipped++ } finally { tmp.delete() }
+                                    if (com.notia.mobile.sys.Library.EXT.contains(ext)) toLibrary.add(tmp to stem.take(120)) else { tmp.delete(); skipped++ }
+                                } catch (e: Exception) { tmp.delete(); skipped++ }
                             }
                         }
                     } catch (e: Exception) { failure = e; skipped++ }
                 }
             } catch (e: Exception) { failure = e }
             a.post(Runnable {
-                busy = false
-                if (notes + books == 0) a.info(L("Import failed", "Échec de l’importation"), failure?.let { Net.explain(it) } ?: L("Nothing could be imported from this code.", "Rien n’a pu être importé depuis ce code."))
-                else a.info(L("Imported from the desktop", "Importé depuis le bureau"),
-                    listOfNotNull(if (notes > 0) L("$notes note(s) added to Notes", "$notes note(s) ajoutée(s) aux Notes") else null,
-                        if (books > 0) L("$books file(s) added to the Library", "$books fichier(s) ajouté(s) à la Bibliothèque") else null,
-                        if (skipped > 0) L("$skipped skipped", "$skipped ignoré(s)") else null).joinToString("\n"))
+                val finish = { books: Int, skippedBooks: Int ->
+                    busy = false
+                    val sk = skipped + skippedBooks
+                    if (notes + books == 0) a.info(L("Import failed", "Échec de l’importation"), failure?.let { Net.explain(it) } ?: L("Nothing could be imported from this code.", "Rien n’a pu être importé depuis ce code."))
+                    else a.info(L("Imported from the desktop", "Importé depuis le bureau"),
+                        listOfNotNull(if (notes > 0) L("$notes note(s) added to Notes", "$notes note(s) ajoutée(s) aux Notes") else null,
+                            if (books > 0) L("$books file(s) added to the Library", "$books fichier(s) ajouté(s) à la Bibliothèque") else null,
+                            if (sk > 0) L("$sk skipped", "$sk ignoré(s)") else null).joinToString("\n"))
+                }
+                if (toLibrary.isEmpty()) finish(0, 0) else BookIntake.addAll(a, toLibrary) { added, sk -> finish(added, sk) }
             })
         }.start()
     }

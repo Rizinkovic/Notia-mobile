@@ -93,7 +93,7 @@ class LibraryScreen(private val a: MainActivity) : Screen() {
         root.put(a.tabHeader(L("Library", "Bibliothèque")))
         root.put(stats, MATCH, WRAP, 0f, 20, 8, 20, 8)
         list.divider = null; list.dividerHeight = 0; list.clipToPadding = false; list.selector = android.graphics.drawable.ColorDrawable(0)
-        list.setPadding(a.dp(20), a.dp(4), a.dp(20), a.dp(170)); list.adapter = adapter
+        list.setPadding(a.dp(20), a.dp(4), a.dp(20), a.dp(220)); list.adapter = adapter
         val body = FrameLayout(a)
         body.addView(list, FrameLayout.LayoutParams(MATCH, MATCH))
         body.addView(empty, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.CENTER))
@@ -103,6 +103,14 @@ class LibraryScreen(private val a: MainActivity) : Screen() {
             setOnClickListener { addBook() }
         }
         body.addView(fab, FrameLayout.LayoutParams(a.dp(56), a.dp(56), Gravity.BOTTOM or Gravity.END).also { it.setMargins(0, 0, a.dp(24), a.dp(92)) })
+        // receive a book from another Notia (phone or desktop) by scanning its QR code
+        val scanFab = FrameLayout(a).apply {
+            background = a.rounded(Th.card, 22f, Th.line); elevation = a.dpf(6f); isClickable = true
+            contentDescription = L("Receive a book (scan a QR code)", "Recevoir un livre (scanner un QR code)")
+            addView(a.icon(R.drawable.ic_scan, Th.accent, 22), FrameLayout.LayoutParams(a.dp(22), a.dp(22), Gravity.CENTER))
+            setOnClickListener { BookShare.scan(a) }
+        }
+        body.addView(scanFab, FrameLayout.LayoutParams(a.dp(44), a.dp(44), Gravity.BOTTOM or Gravity.END).also { it.setMargins(0, 0, a.dp(30), a.dp(160)) })
         root.put(body, MATCH, 0, 1f)
     }
 
@@ -115,7 +123,7 @@ class LibraryScreen(private val a: MainActivity) : Screen() {
             put(a.vbox { put(a.text(L("Reading time", "Temps de lecture"), 12f, Th.sub)); put(a.text(fmtTime(Math.max(total, Math.max(0L, Store.readTotal))), 22f, Th.ink, true), MATCH, WRAP, 0f, 0, 4, 0, 0) }, 0, WRAP, 1f)
             put(a.vbox { put(a.text(L("Books", "Livres"), 12f, Th.sub)); put(a.text("${Store.books.size}/${Library.MAX_BOOKS}", 22f, Th.ink, true), MATCH, WRAP, 0f, 0, 4, 0, 0) }, 0, WRAP, 1f)
         })
-        empty.text = if (Store.books.isEmpty()) L("Your library is empty.\nTap + to add a PDF, EPUB, MOBI, CBZ comic, DOCX or text file.", "Votre bibliothèque est vide.\nAppuyez sur + pour ajouter un PDF, EPUB, MOBI, DOCX ou fichier texte.") else ""
+        empty.text = if (Store.books.isEmpty()) L("Your library is empty.\nTap + to add a PDF, EPUB, MOBI, CBZ comic, DOCX or text file, or the scan button to receive a book from another device.", "Votre bibliothèque est vide.\nAppuyez sur + pour ajouter un PDF, EPUB, MOBI, DOCX ou fichier texte, ou sur le bouton de scan pour recevoir un livre d’un autre appareil.") else ""
     }
 
     private fun typeName(b: Book): String = when (b.kind) {
@@ -149,6 +157,7 @@ class LibraryScreen(private val a: MainActivity) : Screen() {
             val au = Library.author(a, b)
             a.post(Runnable { authorView.text = au.ifEmpty { unknown }; Store.saveLib() })
         }.start()
+        s.body.put(a.pill(L("Send over Wi-Fi (QR code)", "Envoyer par Wi-Fi (QR code)")) { s.dismiss(); BookShare.send(a, b) }, MATCH, WRAP, 0f, 0, 4, 0, 8)
         if (b.kind != "cbz") s.body.put(a.pill(L("Translate this book", "Traduire ce livre")) { s.dismiss(); a.push(TranslateScreen(a, null, b)) }, MATCH, WRAP, 0f, 0, 4, 0, 8)
         s.body.put(a.pill(L("Close", "Fermer"), false) { s.dismiss() }, MATCH, WRAP, 0f, 0, 4, 0, 8)
         s.body.put(a.pill(L("Remove from library", "Retirer de la bibliothèque"), false, true) { s.dismiss(); remove(b) })

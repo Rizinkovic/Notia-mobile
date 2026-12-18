@@ -158,7 +158,7 @@ object Exporter {
 /** Adds books to the library: copies the file, checks it looks right, extracts a cover and page count. */
 object Library {
     const val MAX_BOOKS = 10
-    private const val MAX_BYTES = 60L * 1024 * 1024
+    const val MAX_BYTES = 60L * 1024 * 1024
     val EXT = setOf("pdf", "epub", "mobi", "azw", "azw3", "prc", "docx", "cbz", "txt", "html", "htm")
 
     class Fail(val code: String) : Exception(code)
@@ -195,7 +195,7 @@ object Library {
         }
     } catch (e: Exception) { null }
 
-    private fun titleOf(name: String) = name.substringBeforeLast('.', name).replace('_', ' ').trim().ifEmpty { "Book" }.take(120)
+    fun titleOf(name: String) = name.substringBeforeLast('.', name).replace('_', ' ').trim().ifEmpty { "Book" }.take(120)
 
     /** Display name and size of a picked or shared file (size -1 when unknown). */
     private fun meta(ctx: Context, uri: Uri): Pair<String, Long> {
@@ -229,9 +229,16 @@ object Library {
         return Store.books.firstOrNull { it.title == t && Store.bookFile(it).length() == size }
     }
 
-    /** Blocking; call from a worker thread. Throws Fail(code): limit, unsupported, big, empty, invalid. */
-    fun import(ctx: Context, uri: Uri): Book {
-        if (Store.books.size >= MAX_BOOKS) throw Fail("limit")
+    /** A library book with this title and file size (a book received or imported before), or null. */
+    fun findDuplicate(title: String, size: Long): Book? =
+        if (size <= 0) null else Store.books.firstOrNull { it.title == title && Store.bookFile(it).length() == size }
+
+    /**
+     * Blocking; call from a worker thread. Throws Fail(code): limit, unsupported, big, empty, invalid.
+     * [allowFull] skips the 10-book check: the caller removes another book as soon as this one is safely imported (book transfer).
+     */
+    fun import(ctx: Context, uri: Uri, allowFull: Boolean = false): Book {
+        if (!allowFull && Store.books.size >= MAX_BOOKS) throw Fail("limit")
         val (name, size) = meta(ctx, uri)
         val ext = name.substringAfterLast('.', "").lowercase()
         val kind = kindOf(ext, ctx.contentResolver.getType(uri) ?: "") ?: sniff(ctx, uri) ?: throw Fail("unsupported")
