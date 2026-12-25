@@ -8,3 +8,22 @@ captures/
 *.keystore
 !app/notia-debug.keystore
 notia-changes.patch
+
+# Gradle
+.gradle/
+build/
+**/build/
+
+# Android APKs and App Bundles
+*.apk
+*.aab
+
+# Local configuration
+local.properties
+
+# IDE
+.idea/
+*.iml
+
+# Kotlin
+.kotlin/
